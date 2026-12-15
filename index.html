@@ -1,0 +1,1347 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="江恩九方圖" />
+  <title>江恩九方圖 (Gann Square of Nine) — 互動式矩陣分析工具</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --cell-size: 36px;
+      --cell-font: 12px;
+      --ring-even-bg: #f7f1c8; /* 中心 1 與偶數圈淡黃色 */
+      --ring-odd-bg: #e2e4e8;  /* 奇數圈淡灰色 */
+      --grid-border: #94a3b8;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      margin: 0;
+      overflow-x: hidden;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    /* 等寬數字排版 */
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 九方圖表格容器 */
+    .gann-table-wrapper {
+      position: relative;
+      display: inline-block;
+      background: #ffffff;
+      border: 1.5px solid #475569;
+      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12), 0 4px 10px -6px rgba(15, 23, 42, 0.08);
+      border-radius: 4px;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .gann-table {
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    .gann-cell {
+      width: var(--cell-size);
+      height: var(--cell-size);
+      min-width: var(--cell-size);
+      max-width: var(--cell-size);
+      border: 1px solid var(--grid-border);
+      text-align: center;
+      vertical-align: middle;
+      font-size: var(--cell-font);
+      font-weight: 500;
+      line-height: 1;
+      color: #1e293b;
+      cursor: pointer;
+      position: relative;
+      padding: 0;
+      transition: filter 0.08s ease;
+    }
+
+    .gann-cell:hover {
+      filter: brightness(0.93);
+    }
+
+    /* 淡黃與淡灰交替圈數底色 */
+    .ring-even {
+      background-color: var(--ring-even-bg);
+    }
+    .ring-odd {
+      background-color: var(--ring-odd-bg);
+    }
+
+    /* 中心 1 特別加粗 */
+    .cell-center {
+      font-weight: 700;
+      color: #0f172a;
+    }
+
+    /* 趨勢標色 */
+    .trend-green {
+      background-color: #22c55e !important;
+      color: #052e16 !important;
+      font-weight: 700;
+    }
+    .trend-red {
+      background-color: #f87171 !important;
+      color: #450a0a !important;
+      font-weight: 700;
+    }
+    .trend-both {
+      background: repeating-linear-gradient(
+        -45deg,
+        #22c55e,
+        #22c55e 6px,
+        #f87171 6px,
+        #f87171 12px
+      ) !important;
+      color: #0f172a !important;
+      font-weight: 700;
+    }
+
+    /* 選取格子藍框 */
+    .cell-selected {
+      outline: 2.5px solid #2563eb;
+      outline-offset: -2.5px;
+      z-index: 15;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+    }
+
+    /* 角度線 SVG 覆蓋層 */
+    .gann-svg-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 12;
+    }
+
+    /* 色盤選中態 */
+    .swatch-active {
+      outline: 2.5px solid #2563eb;
+      outline-offset: 2px;
+      transform: scale(1.06);
+    }
+
+    /* 自訂捲軸 */
+    .custom-scroll::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: #64748b;
+    }
+
+    /* 輕量懸停提示 */
+    #cellTooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 60;
+      transition: opacity 0.1s ease;
+    }
+
+    /* 觸控裝置不顯示滑鼠懸停提示，避免氣泡殘留 */
+    @media (hover: none) {
+      #cellTooltip {
+        display: none !important;
+      }
+    }
+
+    /* 行動端畫布捲動流暢度 */
+    #canvasArea {
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 頂部固定工具列（手機版支援收合次要工具以釋放畫面空間） -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm">
+    <div class="max-w-[1920px] mx-auto px-2.5 sm:px-3 py-2 flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-2">
+
+      <!-- 品牌標題 -->
+      <div class="flex items-center gap-2 pr-1.5 sm:pr-2 sm:border-r border-slate-200">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-700 text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0">
+          9+
+        </div>
+        <div class="leading-tight hidden sm:block">
+          <h1 class="text-sm font-bold text-slate-900 tracking-tight">江恩九方圖</h1>
+          <p class="text-[10px] text-slate-500 font-medium">Gann Square of Nine</p>
+        </div>
+      </div>
+
+      <!-- 尋找數值（手機版常駐第一列） -->
+      <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 flex-1 sm:flex-none min-w-[140px]">
+        <label for="searchInput" class="text-xs font-semibold text-slate-700 whitespace-nowrap hidden sm:inline">尋找</label>
+        <input
+          id="searchInput"
+          type="number"
+          inputmode="decimal"
+          step="any"
+          placeholder="尋找數值..."
+          class="w-full sm:w-24 text-base sm:text-xs tabular-nums bg-white border border-slate-300 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <button
+          id="searchBtn"
+          type="button"
+          title="定位至該數值"
+          class="px-2.5 py-1.5 sm:py-1 text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors shrink-0"
+        >
+          定位
+        </button>
+      </div>
+
+      <!-- 趨勢按鈕（手機版常駐第一列） -->
+      <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-1.5 sm:px-2 py-1">
+        <button
+          id="upTrendBtn"
+          type="button"
+          class="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-rose-300 bg-white text-rose-600 hover:bg-rose-50 transition-all whitespace-nowrap"
+          title="顯示向上趨勢範圍（請先點選起點格子）"
+        >
+          <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 20L20 4M20 4h-7M20 4v7" />
+          </svg>
+          <span class="hidden sm:inline">向上趨勢</span>
+          <span class="sm:hidden">向上</span>
+        </button>
+        <button
+          id="downTrendBtn"
+          type="button"
+          class="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-emerald-400 bg-white text-emerald-700 hover:bg-emerald-50 transition-all whitespace-nowrap"
+          title="顯示向下趨勢範圍（請先點選起點格子）"
+        >
+          <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4l16 16M20 20h-7M20 20v-7" />
+          </svg>
+          <span class="hidden sm:inline">向下趨勢</span>
+          <span class="sm:hidden">向下</span>
+        </button>
+      </div>
+
+      <!-- 手機版展開／收合更多工具按鈕 -->
+      <button
+        id="toggleToolsBtn"
+        type="button"
+        aria-expanded="false"
+        class="md:hidden ml-auto flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 transition-colors shrink-0"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+        </svg>
+        <span id="toggleToolsLabel">工具</span>
+      </button>
+
+      <!-- 次要工具區：手機版可收合，桌機版 (md:) 直接平鋪顯示 -->
+      <div id="collapsibleTools" class="hidden md:contents w-full pt-2 mt-0.5 border-t border-slate-200 md:border-0 md:pt-0 md:mt-0 flex-wrap items-center gap-x-2.5 gap-y-2">
+
+        <!-- 行列 (圈數) 控制 -->
+        <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+          <label for="ringInput" class="text-xs font-semibold text-slate-700 whitespace-nowrap">行列</label>
+          <input
+            id="ringInput"
+            type="number"
+            inputmode="numeric"
+            min="2"
+            max="20"
+            value="8"
+            class="w-14 text-center text-base sm:text-xs font-semibold tabular-nums bg-white border border-slate-300 rounded px-1.5 py-0.5 sm:py-1 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+
+        <!-- 放大 / 縮小 / 一鍵適配螢幕 -->
+        <div class="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1">
+          <button id="zoomOutBtn" type="button" title="縮小" class="p-1.5 sm:p-1 rounded hover:bg-slate-200 text-slate-700 transition-colors">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M21 21l-4.35-4.35M8 11h6"></path>
+            </svg>
+          </button>
+          <button id="zoomResetBtn" type="button" title="重設為 100%" class="px-1.5 py-1 sm:py-0.5 text-xs font-semibold tabular-nums text-slate-700 hover:bg-slate-200 rounded transition-colors min-w-[44px]">
+            100%
+          </button>
+          <button id="zoomInBtn" type="button" title="放大" class="p-1.5 sm:p-1 rounded hover:bg-slate-200 text-slate-700 transition-colors">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M21 21l-4.35-4.35M11 8v6M8 11h6"></path>
+            </svg>
+          </button>
+          <div class="h-4 w-px bg-slate-300 mx-0.5"></div>
+          <button id="fitZoomBtn" type="button" title="自動縮放以符合螢幕寬度" class="px-2 py-1 sm:py-0.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 rounded transition-colors whitespace-nowrap">
+            適配
+          </button>
+        </div>
+
+        <!-- 關鍵角度線開關 -->
+        <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+          <button
+            id="toggleCrossBtn"
+            type="button"
+            class="flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-emerald-50 text-emerald-700 border border-emerald-300"
+            title="開關水平/垂直十字線 (0°/90°/180°/270°)"
+          >
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block"></span>
+            十字線
+          </button>
+          <button
+            id="toggleDiagBtn"
+            type="button"
+            class="flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-rose-50 text-rose-700 border border-rose-300"
+            title="開關對角線 (45°/135°/225°/315°)"
+          >
+            <span class="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block"></span>
+            對角線
+          </button>
+        </div>
+
+        <!-- 自選顏色色盤與清除 -->
+        <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+          <!-- 選取模式 ↖ -->
+          <button
+            id="selectModeBtn"
+            type="button"
+            title="選取模式"
+            class="w-8 h-8 sm:w-7 sm:h-7 rounded flex items-center justify-center text-sm font-bold bg-white border border-slate-300 text-slate-800 hover:bg-slate-100 transition-all swatch-active"
+          >
+            ↖
+          </button>
+
+          <div class="h-5 w-px bg-slate-300 mx-0.5"></div>
+
+          <!-- 4 個固定色塊（綠、紅、藍、橙） -->
+          <div id="paletteContainer" class="flex items-center gap-1.5 sm:gap-1"></div>
+
+          <!-- 1 個可換顏色按鈕 -->
+          <label
+            id="customColorLabel"
+            title="自訂換色"
+            class="w-7 h-7 sm:w-6 sm:h-6 rounded border border-slate-300 overflow-hidden cursor-pointer flex items-center justify-center bg-white hover:scale-105 transition-transform"
+          >
+            <input id="customColorInput" type="color" value="#fde047" class="w-9 h-9 -m-1 cursor-pointer border-0 p-0" />
+          </label>
+
+          <div class="h-5 w-px bg-slate-300 mx-0.5"></div>
+
+          <!-- 清除按鈕 -->
+          <button
+            id="clearAllBtn"
+            type="button"
+            class="px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 hover:text-rose-600 transition-colors"
+            title="清除所有自選上色與趨勢標示"
+          >
+            清除
+          </button>
+        </div>
+
+        <!-- 匯出圖檔按鈕 -->
+        <div class="md:ml-auto flex items-center">
+          <button
+            id="exportImgBtn"
+            type="button"
+            title="匯出目前標示過的江恩九方圖為 PNG 圖檔"
+            class="flex items-center gap-1 px-3 sm:px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3" />
+            </svg>
+            <span>匯出圖檔</span>
+          </button>
+        </div>
+
+      </div>
+    </div>
+  </header>
+
+  <!-- 主內容區：全寬九方圖畫布（窄螢幕捲動時不裁切左側格子） -->
+  <div class="flex-1 flex min-h-0">
+    <main id="canvasArea" class="flex-1 overflow-auto custom-scroll p-3 sm:p-6 bg-slate-100">
+      <div class="min-w-full w-max flex justify-center items-start">
+        <div class="gann-table-wrapper" id="tableWrapper">
+          <table class="gann-table" id="gannTable" aria-label="江恩九方圖矩陣"></table>
+          <!-- 精準對齊的 SVG 角度線圖層 -->
+          <svg id="angleOverlay" class="gann-svg-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 輕量懸停提示氣泡（桌機用） -->
+  <div id="cellTooltip" class="hidden bg-slate-900/90 text-white text-[11px] px-2 py-1 rounded shadow-lg tabular-nums"></div>
+
+  <!-- 輕量通知 Toast -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200">
+    <div id="toastMsg" class="bg-slate-900 text-white text-xs font-medium px-4 py-2 rounded-full shadow-lg whitespace-nowrap"></div>
+  </div>
+
+  <!-- 匯出圖檔預覽彈窗（安全支援 iframe、電腦與手機長按存圖，不觸發頁面重載） -->
+  <div id="exportModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
+        <h2 class="text-sm font-bold text-slate-800">匯出江恩九方圖預覽</h2>
+        <button id="closeExportModalBtn" type="button" class="p-1 rounded-lg text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors" aria-label="關閉">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div class="p-4 overflow-auto flex-1 flex flex-col items-center justify-center bg-slate-100">
+        <img id="exportPreviewImg" alt="江恩九方圖匯出預覽" class="max-w-full max-h-[60vh] object-contain rounded border border-slate-300 shadow-sm bg-white" />
+        <p class="text-[11px] text-slate-500 mt-2.5 text-center">提示：您可直接點擊下方按鈕下載，或於上方圖片按右鍵／手機長按「儲存圖片」。</p>
+      </div>
+      <div class="px-4 py-3 border-t border-slate-200 bg-white flex flex-wrap items-center justify-end gap-2">
+        <button id="copyExportImgBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition-colors">
+          複製圖片
+        </button>
+        <a id="downloadExportLink" href="#" target="_blank" rel="noopener" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors inline-flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3" />
+          </svg>
+          <span>下載 PNG</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // ==========================================
+      // 1. 應用程式狀態與色盤設定
+      // ==========================================
+      const PRESET_COLORS = [
+        { name: '綠', hex: '#22c55e' },
+        { name: '紅', hex: '#ef4444' },
+        { name: '藍', hex: '#3b82f6' },
+        { name: '橙', hex: '#f97316' }
+      ];
+
+      const state = {
+        rings: 8,                 // 預設 8 圈（17×17）
+        zoom: 100,                // 縮放比例 %
+        showCross: true,          // 細綠十字線 (0°/90°/180°/270°)
+        showDiag: true,           // 細紅對角線 (45°/135°/225°/315°)
+        toolMode: 'select',       // 'select' | 'paint'
+        activeColor: '#22c55e',   // 目前選用的塗色色碼
+        isCustomColor: false,     // 是否正在使用自訂顏色
+        selectedIdx: null,        // 目前選取格序號（初始為空）
+        upTrendOriginIdx: null,   // 向上趨勢起點（初始為空）
+        downTrendOriginIdx: null, // 向下趨勢起點（初始為空）
+        paintedCells: new Map(),  // Map<idx, hexColor>
+        isMouseDown: false,
+        dragPaintAction: 'add',   // 'add' | 'remove'
+        exportBlobUrl: null,
+        exportBlob: null
+      };
+
+      let gridData = {
+        size: 17,
+        center: 8,
+        matrix: [],
+        byIdx: new Map(),
+        byCoord: new Map()
+      };
+
+      const cellElements = new Map();
+
+      const dom = {
+        ringInput: document.getElementById('ringInput'),
+        searchInput: document.getElementById('searchInput'),
+        searchBtn: document.getElementById('searchBtn'),
+        zoomOutBtn: document.getElementById('zoomOutBtn'),
+        zoomResetBtn: document.getElementById('zoomResetBtn'),
+        zoomInBtn: document.getElementById('zoomInBtn'),
+        fitZoomBtn: document.getElementById('fitZoomBtn'),
+        toggleToolsBtn: document.getElementById('toggleToolsBtn'),
+        toggleToolsLabel: document.getElementById('toggleToolsLabel'),
+        collapsibleTools: document.getElementById('collapsibleTools'),
+        toggleCrossBtn: document.getElementById('toggleCrossBtn'),
+        toggleDiagBtn: document.getElementById('toggleDiagBtn'),
+        selectModeBtn: document.getElementById('selectModeBtn'),
+        paletteContainer: document.getElementById('paletteContainer'),
+        customColorLabel: document.getElementById('customColorLabel'),
+        customColorInput: document.getElementById('customColorInput'),
+        clearAllBtn: document.getElementById('clearAllBtn'),
+        upTrendBtn: document.getElementById('upTrendBtn'),
+        downTrendBtn: document.getElementById('downTrendBtn'),
+        exportImgBtn: document.getElementById('exportImgBtn'),
+        canvasArea: document.getElementById('canvasArea'),
+        tableWrapper: document.getElementById('tableWrapper'),
+        gannTable: document.getElementById('gannTable'),
+        angleOverlay: document.getElementById('angleOverlay'),
+        cellTooltip: document.getElementById('cellTooltip'),
+        toast: document.getElementById('toast'),
+        toastMsg: document.getElementById('toastMsg'),
+        exportModal: document.getElementById('exportModal'),
+        closeExportModalBtn: document.getElementById('closeExportModalBtn'),
+        exportPreviewImg: document.getElementById('exportPreviewImg'),
+        copyExportImgBtn: document.getElementById('copyExportImgBtn'),
+        downloadExportLink: document.getElementById('downloadExportLink')
+      };
+
+      // ==========================================
+      // 2. 工具函式
+      // ==========================================
+      let toastTimer = null;
+      function showToast(msg) {
+        dom.toastMsg.textContent = msg;
+        dom.toast.classList.remove('opacity-0');
+        dom.toast.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          dom.toast.classList.remove('opacity-100');
+          dom.toast.classList.add('opacity-0');
+        }, 2200);
+      }
+
+      function formatNum(val) {
+        return Number.isInteger(val) ? String(val) : Number(val.toFixed(2)).toString();
+      }
+
+      function getContrastTextColor(hex) {
+        const clean = hex.replace('#', '');
+        const r = parseInt(clean.substring(0, 2), 16);
+        const g = parseInt(clean.substring(2, 4), 16);
+        const b = parseInt(clean.substring(4, 6), 16);
+        const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+        return yiq >= 150 ? '#0f172a' : '#ffffff';
+      }
+
+      /** 取得相對中心的角度 (0°=左, 90°=上, 180°=右, 270°=下，順時針遞增) */
+      function getAngleDeg(dx, dy) {
+        if (dx === 0 && dy === 0) return 0;
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI; // 東=0, 南=90, 西=±180, 北=-90
+        deg = (deg + 180 + 360) % 360;                  // 轉為 西(左)=0°, 北(上)=90°, 東(右)=180°, 南(下)=270°
+        return Math.round(deg * 10) / 10;
+      }
+
+      // ==========================================
+      // 3. 順時針螺旋矩陣建構（中心 1，2 在左側）
+      // ==========================================
+      function buildSpiralMatrix(rings) {
+        const size = rings * 2 + 1;
+        const center = rings;
+        const matrix = Array.from({ length: size }, () => Array(size).fill(null));
+        const byIdx = new Map();
+        const byCoord = new Map();
+
+        const putCell = (dx, dy, idx, ring) => {
+          const row = center + dy;
+          const col = center + dx;
+          const cell = { idx, val: idx, row, col, dx, dy, ring };
+          matrix[row][col] = cell;
+          byIdx.set(idx, cell);
+          byCoord.set(`${dx},${dy}`, cell);
+        };
+
+        // 中心 1
+        putCell(0, 0, 1, 0);
+
+        let idx = 2;
+        for (let r = 1; r <= rings; r++) {
+          let x = -r;
+          let y = r - 1;
+
+          // 1) 向上：(-r, r-1) -> (-r, -r) 共 2r 格
+          for (let i = 0; i < 2 * r; i++) {
+            putCell(x, y, idx++, r);
+            if (i < 2 * r - 1) y--;
+          }
+          // 2) 向右：(-r+1, -r) -> (r, -r) 共 2r 格
+          for (let i = 0; i < 2 * r; i++) {
+            x++;
+            putCell(x, y, idx++, r);
+          }
+          // 3) 向下：(r, -r+1) -> (r, r) 共 2r 格
+          for (let i = 0; i < 2 * r; i++) {
+            y++;
+            putCell(x, y, idx++, r);
+          }
+          // 4) 向左：(r-1, r) -> (-r, r) 共 2r 格
+          for (let i = 0; i < 2 * r; i++) {
+            x--;
+            putCell(x, y, idx++, r);
+          }
+        }
+
+        return { size, center, matrix, byIdx, byCoord };
+      }
+
+      // ==========================================
+      // 4. 江恩 8 方位幾何趨勢演算法
+      // ==========================================
+      function getSectorDirection(dx, dy) {
+        // 螢幕座標 (dx 右為正, dy 下為正)，取數學角度 (-dy, dx) 判斷 8 方位扇區
+        const deg = (Math.atan2(-dy, dx) * 180) / Math.PI;
+        const norm = (deg + 360) % 360;
+        const sector = Math.floor(((norm + 22.5) % 360) / 45);
+        // 0:E, 1:NE, 2:N, 3:NW, 4:W, 5:SW, 6:S, 7:SE
+        const dirs = [
+          { x: 1, y: 0 },   // E
+          { x: 1, y: -1 },  // NE
+          { x: 0, y: -1 },  // N
+          { x: -1, y: -1 }, // NW
+          { x: -1, y: 0 },  // W
+          { x: -1, y: 1 },  // SW
+          { x: 0, y: 1 },   // S
+          { x: 1, y: 1 }    // SE
+        ];
+        return dirs[sector];
+      }
+
+      /**
+       * 計算向上／向下趨勢的範圍格子集合
+       * - 主線：由起點沿 180° 反方向前進
+       * - 副線：由交點（或中心 1）沿 +90° CW（向上趨勢）或 -90° CCW（向下趨勢）前進
+       * - 向上趨勢包含第一個 > 起點數值的格子並停止；向下趨勢不包含該格並停止
+       */
+      function computeTrend(originIdx, type) {
+        const result = new Set();
+        const origin = gridData.byIdx.get(originIdx);
+        if (!origin || (origin.dx === 0 && origin.dy === 0)) {
+          return result;
+        }
+
+        const dir = getSectorDirection(origin.dx, origin.dy);
+        const opp = { x: -dir.x, y: -dir.y };
+        // 螢幕座標下：(vx, vy) 順時針 90° 為 (-vy, vx)；逆時針 90° 為 (vy, -vx)
+        const side = type === 'up'
+          ? { x: -dir.y, y: dir.x }
+          : { x: dir.y, y: -dir.x };
+
+        const limit = state.rings;
+        const maxSteps = limit * 2 + 2;
+
+        // 1) 主線：起點沿 opp 方向走
+        let cx = origin.dx;
+        let cy = origin.dy;
+        for (let step = 0; step <= maxSteps; step++) {
+          const cell = gridData.byCoord.get(`${cx},${cy}`);
+          if (!cell) break;
+
+          if (step === 0) {
+            result.add(cell.idx);
+          } else if (cell.val <= origin.val) {
+            result.add(cell.idx);
+          } else {
+            // 超過起點數值：向上趨勢納入首格後停止，向下趨勢直接停止
+            if (type === 'up') {
+              result.add(cell.idx);
+            }
+            break;
+          }
+          cx += opp.x;
+          cy += opp.y;
+        }
+
+        // 2) 副線：由交點參數 tStart 開始沿 side 方向走
+        const denom = side.x * side.x + side.y * side.y;
+        const tInter = (origin.dx * side.x + origin.dy * side.y) / denom;
+        const tStart = Math.min(0, Math.trunc(tInter));
+
+        for (let t = tStart; t <= maxSteps; t++) {
+          const sx = t * side.x;
+          const sy = t * side.y;
+          const cell = gridData.byCoord.get(`${sx},${sy}`);
+          if (!cell) break;
+
+          if (cell.val <= origin.val) {
+            result.add(cell.idx);
+          } else {
+            if (type === 'up') {
+              result.add(cell.idx);
+            }
+            break;
+          }
+        }
+
+        return result;
+      }
+
+      // ==========================================
+      // 5. 角度線 SVG 繪製與樣式刷新
+      // ==========================================
+      function drawAngleLines() {
+        const w = dom.gannTable.offsetWidth;
+        const h = dom.gannTable.offsetHeight;
+        if (!w || !h) return;
+
+        dom.angleOverlay.setAttribute('viewBox', `0 0 ${w} ${h}`);
+        dom.angleOverlay.innerHTML = '';
+
+        const centerCell = cellElements.get(1);
+        if (!centerCell) return;
+
+        const cx = centerCell.offsetLeft + centerCell.offsetWidth / 2;
+        const cy = centerCell.offsetTop + centerCell.offsetHeight / 2;
+
+        const ns = 'http://www.w3.org/2000/svg';
+        const addLine = (x1, y1, x2, y2, stroke, width, dash = '') => {
+          const line = document.createElementNS(ns, 'line');
+          line.setAttribute('x1', x1);
+          line.setAttribute('y1', y1);
+          line.setAttribute('x2', x2);
+          line.setAttribute('y2', y2);
+          line.setAttribute('stroke', stroke);
+          line.setAttribute('stroke-width', width);
+          if (dash) line.setAttribute('stroke-dasharray', dash);
+          dom.angleOverlay.appendChild(line);
+        };
+
+        // 細綠十字線 (0°/90°/180°/270°)
+        if (state.showCross) {
+          addLine(0, cy, w, cy, '#16a34a', '1.3');
+          addLine(cx, 0, cx, h, '#16a34a', '1.3');
+        }
+
+        // 細紅虛線對角線 (45°/135°/225°/315°)
+        if (state.showDiag) {
+          addLine(0, 0, w, h, '#dc2626', '1.2', '4,3');
+          addLine(w, 0, 0, h, '#dc2626', '1.2', '4,3');
+        }
+      }
+
+      function refreshCellStyles() {
+        const upRange = state.upTrendOriginIdx ? computeTrend(state.upTrendOriginIdx, 'up') : new Set();
+        const downRange = state.downTrendOriginIdx ? computeTrend(state.downTrendOriginIdx, 'down') : new Set();
+
+        for (const [idx, td] of cellElements.entries()) {
+          const cell = gridData.byIdx.get(idx);
+          if (!cell) continue;
+
+          // 重置 inline 樣式與趨勢 class
+          td.style.backgroundColor = '';
+          td.style.color = '';
+          td.classList.remove('trend-green', 'trend-red', 'trend-both', 'cell-selected');
+
+          // 判斷是否為紅／綠標示
+          // 規則：向上趨勢 -> 起點綠、範圍紅；向下趨勢 -> 起點紅、範圍綠
+          let hasGreen = false;
+          let hasRed = false;
+
+          if (state.upTrendOriginIdx && upRange.has(idx)) {
+            if (idx === state.upTrendOriginIdx) {
+              hasGreen = true;
+            } else {
+              hasRed = true;
+            }
+          }
+
+          if (state.downTrendOriginIdx && downRange.has(idx)) {
+            if (idx === state.downTrendOriginIdx) {
+              hasRed = true;
+            } else {
+              hasGreen = true;
+            }
+          }
+
+          // 自選上色優先度最高
+          if (state.paintedCells.has(idx)) {
+            const hex = state.paintedCells.get(idx);
+            td.style.backgroundColor = hex;
+            td.style.color = getContrastTextColor(hex);
+          } else if (hasGreen && hasRed) {
+            td.classList.add('trend-both');
+          } else if (hasGreen) {
+            td.classList.add('trend-green');
+          } else if (hasRed) {
+            td.classList.add('trend-red');
+          }
+
+          if (state.selectedIdx === idx) {
+            td.classList.add('cell-selected');
+          }
+        }
+
+        syncToolbarButtons();
+      }
+
+      function syncToolbarButtons() {
+        dom.toggleCrossBtn.className = state.showCross
+          ? 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-emerald-50 text-emerald-700 border border-emerald-300'
+          : 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-white text-slate-400 border border-slate-200';
+
+        dom.toggleDiagBtn.className = state.showDiag
+          ? 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-rose-50 text-rose-700 border border-rose-300'
+          : 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-white text-slate-400 border border-slate-200';
+
+        const upActive = Boolean(state.upTrendOriginIdx && gridData.byIdx.has(state.upTrendOriginIdx));
+        dom.upTrendBtn.className = upActive
+          ? 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-rose-600 bg-rose-600 text-white shadow-sm transition-all whitespace-nowrap'
+          : 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-rose-300 bg-white text-rose-600 hover:bg-rose-50 transition-all whitespace-nowrap';
+
+        const downActive = Boolean(state.downTrendOriginIdx && gridData.byIdx.has(state.downTrendOriginIdx));
+        dom.downTrendBtn.className = downActive
+          ? 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-emerald-600 bg-emerald-600 text-white shadow-sm transition-all whitespace-nowrap'
+          : 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-emerald-400 bg-white text-emerald-700 hover:bg-emerald-50 transition-all whitespace-nowrap';
+      }
+
+      function applyZoom() {
+        const sizePx = Math.max(16, Math.round(36 * (state.zoom / 100)));
+        const fontPx = Math.max(8, Math.round(12 * (state.zoom / 100)));
+        document.documentElement.style.setProperty('--cell-size', `${sizePx}px`);
+        document.documentElement.style.setProperty('--cell-font', `${fontPx}px`);
+        dom.zoomResetBtn.textContent = `${state.zoom}%`;
+        requestAnimationFrame(drawAngleLines);
+      }
+
+      /** 自動計算縮放比例以符合目前螢幕寬度（特別適合手機檢視） */
+      function fitToScreen(silent = false) {
+        const availableW = Math.max(240, dom.canvasArea.clientWidth - 28);
+        const idealCell = Math.floor(availableW / gridData.size);
+        const targetZoom = Math.max(40, Math.min(120, Math.floor((idealCell / 36) * 100)));
+        state.zoom = targetZoom;
+        applyZoom();
+        if (!silent) {
+          showToast(`已自動縮放至 ${state.zoom}% 符合螢幕寬度`);
+        }
+      }
+
+      // ==========================================
+      // 6. 網格渲染與互動邏輯
+      // ==========================================
+      function selectCell(idx, scrollIntoView = false) {
+        const cell = gridData.byIdx.get(idx);
+        if (!cell) return;
+
+        state.selectedIdx = idx;
+        dom.searchInput.value = formatNum(cell.val);
+
+        // 更新按鈕提示文字，標示目前預設起點
+        dom.upTrendBtn.title = `顯示向上趨勢範圍（起點：${formatNum(cell.val)}）`;
+        dom.downTrendBtn.title = `顯示向下趨勢範圍（起點：${formatNum(cell.val)}）`;
+
+        refreshCellStyles();
+
+        if (scrollIntoView) {
+          const td = cellElements.get(idx);
+          if (td) {
+            td.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+          }
+        }
+      }
+
+      function applyPaintToCell(idx, action) {
+        if (action === 'remove') {
+          state.paintedCells.delete(idx);
+        } else {
+          state.paintedCells.set(idx, state.activeColor);
+        }
+        refreshCellStyles();
+      }
+
+      function renderGrid() {
+        gridData = buildSpiralMatrix(state.rings);
+        cellElements.clear();
+        dom.gannTable.innerHTML = '';
+
+        // 若原有選取或趨勢起點超出新範圍則清空
+        if (state.selectedIdx && !gridData.byIdx.has(state.selectedIdx)) state.selectedIdx = null;
+        if (state.upTrendOriginIdx && !gridData.byIdx.has(state.upTrendOriginIdx)) state.upTrendOriginIdx = null;
+        if (state.downTrendOriginIdx && !gridData.byIdx.has(state.downTrendOriginIdx)) state.downTrendOriginIdx = null;
+
+        const tbody = document.createElement('tbody');
+
+        for (let r = 0; r < gridData.size; r++) {
+          const tr = document.createElement('tr');
+          for (let c = 0; c < gridData.size; c++) {
+            const cell = gridData.matrix[r][c];
+            const td = document.createElement('td');
+            td.className = `gann-cell tabular-nums ${cell.ring % 2 === 0 ? 'ring-even' : 'ring-odd'}${cell.idx === 1 ? ' cell-center' : ''}`;
+            td.textContent = formatNum(cell.val);
+            td.dataset.idx = cell.idx;
+
+            // 滑鼠支援按下與拖曳連續上色；觸控採點擊事件以免與手指捲動畫布衝突
+            td.addEventListener('pointerdown', (e) => {
+              if (e.pointerType !== 'mouse' || e.button !== 0) return;
+              state.isMouseDown = true;
+              selectCell(cell.idx);
+
+              if (state.toolMode === 'paint') {
+                const existing = state.paintedCells.get(cell.idx);
+                state.dragPaintAction = existing === state.activeColor ? 'remove' : 'add';
+                applyPaintToCell(cell.idx, state.dragPaintAction);
+              }
+            });
+
+            td.addEventListener('click', (e) => {
+              if (e.pointerType === 'mouse') return;
+              selectCell(cell.idx);
+
+              if (state.toolMode === 'paint') {
+                const existing = state.paintedCells.get(cell.idx);
+                const action = existing === state.activeColor ? 'remove' : 'add';
+                applyPaintToCell(cell.idx, action);
+              }
+            });
+
+            td.addEventListener('mouseenter', (e) => {
+              if (state.isMouseDown && state.toolMode === 'paint') {
+                applyPaintToCell(cell.idx, state.dragPaintAction);
+              }
+              const deg = getAngleDeg(cell.dx, cell.dy);
+              dom.cellTooltip.textContent = `${formatNum(cell.val)}｜第 ${cell.ring} 圈｜${deg}°`;
+              dom.cellTooltip.classList.remove('hidden');
+              dom.cellTooltip.style.left = `${e.clientX + 12}px`;
+              dom.cellTooltip.style.top = `${e.clientY + 12}px`;
+            });
+
+            td.addEventListener('mousemove', (e) => {
+              if (!dom.cellTooltip.classList.contains('hidden')) {
+                dom.cellTooltip.style.left = `${e.clientX + 12}px`;
+                dom.cellTooltip.style.top = `${e.clientY + 12}px`;
+              }
+            });
+
+            td.addEventListener('mouseleave', () => {
+              dom.cellTooltip.classList.add('hidden');
+            });
+
+            cellElements.set(cell.idx, td);
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+        }
+
+        dom.gannTable.appendChild(tbody);
+        applyZoom();
+        refreshCellStyles();
+      }
+
+      // ==========================================
+      // 7. 色盤渲染與模式切換
+      // ==========================================
+      function syncPaletteActiveUI() {
+        dom.selectModeBtn.classList.toggle('swatch-active', state.toolMode === 'select');
+
+        const swatches = dom.paletteContainer.querySelectorAll('button');
+        swatches.forEach((btn) => {
+          const isMatch = state.toolMode === 'paint' && !state.isCustomColor && btn.dataset.hex === state.activeColor;
+          btn.classList.toggle('swatch-active', isMatch);
+        });
+
+        dom.customColorLabel.classList.toggle('swatch-active', state.toolMode === 'paint' && state.isCustomColor);
+      }
+
+      function renderPalette() {
+        dom.paletteContainer.innerHTML = '';
+        PRESET_COLORS.forEach((item) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.title = `上色：${item.name}`;
+          btn.dataset.hex = item.hex;
+          btn.className = 'w-7 h-7 sm:w-6 sm:h-6 rounded border border-slate-300 cursor-pointer transition-transform hover:scale-105';
+          btn.style.backgroundColor = item.hex;
+          btn.addEventListener('click', () => {
+            state.toolMode = 'paint';
+            state.isCustomColor = false;
+            state.activeColor = item.hex;
+            syncPaletteActiveUI();
+          });
+          dom.paletteContainer.appendChild(btn);
+        });
+        syncPaletteActiveUI();
+      }
+
+      // ==========================================
+      // 8. 高解析度 PNG 匯出（安全預覽彈窗）
+      // ==========================================
+      function exportGridImage() {
+        try {
+          const scale = 2;
+          const cellPx = Math.max(28, Math.round(36 * (state.zoom / 100)));
+          const fontPx = Math.max(10, Math.round(12 * (state.zoom / 100)));
+          const totalPx = gridData.size * cellPx;
+
+          const canvas = document.createElement('canvas');
+          canvas.width = totalPx * scale;
+          canvas.height = totalPx * scale;
+          const ctx = canvas.getContext('2d');
+          ctx.scale(scale, scale);
+
+          // 預先取得趨勢集合
+          const upRange = state.upTrendOriginIdx ? computeTrend(state.upTrendOriginIdx, 'up') : new Set();
+          const downRange = state.downTrendOriginIdx ? computeTrend(state.downTrendOriginIdx, 'down') : new Set();
+
+          // 建立綠紅斜紋 Pattern
+          const patCanvas = document.createElement('canvas');
+          patCanvas.width = 16;
+          patCanvas.height = 16;
+          const pctx = patCanvas.getContext('2d');
+          pctx.fillStyle = '#22c55e';
+          pctx.fillRect(0, 0, 16, 16);
+          pctx.strokeStyle = '#f87171';
+          pctx.lineWidth = 6;
+          pctx.beginPath();
+          pctx.moveTo(-4, 12);
+          pctx.lineTo(12, -4);
+          pctx.moveTo(4, 20);
+          pctx.lineTo(20, 4);
+          pctx.stroke();
+          const bothPattern = ctx.createPattern(patCanvas, 'repeat');
+
+          // 1) 繪製每一格背景、邊框與數字
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          for (let r = 0; r < gridData.size; r++) {
+            for (let c = 0; c < gridData.size; c++) {
+              const cell = gridData.matrix[r][c];
+              const x = c * cellPx;
+              const y = r * cellPx;
+
+              let bg = cell.ring % 2 === 0 ? '#f7f1c8' : '#e2e4e8';
+              let fg = '#1e293b';
+              let bold = cell.idx === 1;
+
+              let hasGreen = false;
+              let hasRed = false;
+
+              if (state.upTrendOriginIdx && upRange.has(cell.idx)) {
+                if (cell.idx === state.upTrendOriginIdx) hasGreen = true;
+                else hasRed = true;
+              }
+              if (state.downTrendOriginIdx && downRange.has(cell.idx)) {
+                if (cell.idx === state.downTrendOriginIdx) hasRed = true;
+                else hasGreen = true;
+              }
+
+              if (state.paintedCells.has(cell.idx)) {
+                bg = state.paintedCells.get(cell.idx);
+                fg = getContrastTextColor(bg);
+                bold = true;
+              } else if (hasGreen && hasRed) {
+                bg = bothPattern;
+                fg = '#0f172a';
+                bold = true;
+              } else if (hasGreen) {
+                bg = '#22c55e';
+                fg = '#052e16';
+                bold = true;
+              } else if (hasRed) {
+                bg = '#f87171';
+                fg = '#450a0a';
+                bold = true;
+              }
+
+              ctx.fillStyle = bg;
+              ctx.fillRect(x, y, cellPx, cellPx);
+
+              ctx.strokeStyle = '#94a3b8';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(x + 0.5, y + 0.5, cellPx - 1, cellPx - 1);
+
+              ctx.fillStyle = fg;
+              ctx.font = `${bold ? '700' : '500'} ${fontPx}px Inter, "Noto Sans TC", sans-serif`;
+              ctx.fillText(formatNum(cell.val), x + cellPx / 2, y + cellPx / 2 + 0.5);
+            }
+          }
+
+          // 2) 繪製角度線
+          const centerCoord = gridData.center * cellPx + cellPx / 2;
+          if (state.showCross) {
+            ctx.save();
+            ctx.strokeStyle = '#16a34a';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(0, centerCoord);
+            ctx.lineTo(totalPx, centerCoord);
+            ctx.moveTo(centerCoord, 0);
+            ctx.lineTo(centerCoord, totalPx);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          if (state.showDiag) {
+            ctx.save();
+            ctx.strokeStyle = '#dc2626';
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(totalPx, totalPx);
+            ctx.moveTo(totalPx, 0);
+            ctx.lineTo(0, totalPx);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // 3) 繪製選取藍框
+          if (state.selectedIdx && gridData.byIdx.has(state.selectedIdx)) {
+            const sel = gridData.byIdx.get(state.selectedIdx);
+            const sx = sel.col * cellPx;
+            const sy = sel.row * cellPx;
+            ctx.strokeStyle = '#2563eb';
+            ctx.lineWidth = 2.5;
+            ctx.strokeRect(sx + 1.5, sy + 1.5, cellPx - 3, cellPx - 3);
+          }
+
+          // 4) 外框
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(1, 1, totalPx - 2, totalPx - 2);
+
+          // 轉成 Blob 並顯示預覽彈窗
+          canvas.toBlob((blob) => {
+            if (!blob) {
+              showToast('產生圖檔失敗，請重試');
+              return;
+            }
+            if (state.exportBlobUrl) {
+              URL.revokeObjectURL(state.exportBlobUrl);
+            }
+            state.exportBlob = blob;
+            state.exportBlobUrl = URL.createObjectURL(blob);
+
+            const now = new Date();
+            const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+            const fileName = `gann-square-${stamp}.png`;
+
+            dom.exportPreviewImg.src = state.exportBlobUrl;
+            dom.downloadExportLink.href = state.exportBlobUrl;
+            dom.downloadExportLink.download = fileName;
+            dom.exportModal.classList.remove('hidden');
+          }, 'image/png');
+        } catch (err) {
+          console.error(err);
+          showToast('匯出圖檔時發生錯誤');
+        }
+      }
+
+      function closeExportModal() {
+        dom.exportModal.classList.add('hidden');
+      }
+
+      // ==========================================
+      // 9. 事件監聽綁定
+      // ==========================================
+      window.addEventListener('pointerup', () => {
+        state.isMouseDown = false;
+      });
+      window.addEventListener('pointercancel', () => {
+        state.isMouseDown = false;
+      });
+      window.addEventListener('resize', () => {
+        requestAnimationFrame(drawAngleLines);
+      });
+
+      // 手機版工具列展開／收合
+      dom.toggleToolsBtn.addEventListener('click', () => {
+        const isHidden = dom.collapsibleTools.classList.contains('hidden');
+        dom.collapsibleTools.classList.toggle('hidden', !isHidden);
+        dom.collapsibleTools.classList.toggle('flex', isHidden);
+        dom.toggleToolsBtn.setAttribute('aria-expanded', String(isHidden));
+        dom.toggleToolsLabel.textContent = isHidden ? '收合' : '工具';
+      });
+
+      // 行列 (圈數) 變更
+      const handleRingChange = () => {
+        const val = parseInt(dom.ringInput.value, 10);
+        if (Number.isNaN(val)) return;
+        const clamped = Math.max(2, Math.min(20, val));
+        dom.ringInput.value = clamped;
+        if (clamped !== state.rings) {
+          state.rings = clamped;
+          renderGrid();
+          if (window.innerWidth < 640) {
+            requestAnimationFrame(() => fitToScreen(true));
+          }
+        }
+      };
+      dom.ringInput.addEventListener('change', handleRingChange);
+      dom.ringInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleRingChange();
+      });
+
+      // 尋找定位
+      const handleSearch = () => {
+        const raw = parseFloat(dom.searchInput.value);
+        if (Number.isNaN(raw)) {
+          showToast('請輸入要尋找的數值');
+          return;
+        }
+        const targetIdx = Math.round(raw);
+        if (gridData.byIdx.has(targetIdx)) {
+          selectCell(targetIdx, true);
+        } else {
+          const maxVal = gridData.size * gridData.size;
+          showToast(`數值 ${targetIdx} 超出目前範圍（1～${maxVal}），請調大「行列」`);
+        }
+      };
+      dom.searchBtn.addEventListener('click', handleSearch);
+      dom.searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleSearch();
+      });
+
+      // 取得趨勢起點（優先使用目前選取格，其次嘗試解析尋找欄）
+      function resolveTrendOriginIdx() {
+        if (state.selectedIdx && gridData.byIdx.has(state.selectedIdx)) {
+          return state.selectedIdx;
+        }
+        const raw = parseFloat(dom.searchInput.value);
+        if (!Number.isNaN(raw)) {
+          const idx = Math.round(raw);
+          if (gridData.byIdx.has(idx)) {
+            selectCell(idx, false);
+            return idx;
+          }
+        }
+        return null;
+      }
+
+      // 向上趨勢按鈕
+      dom.upTrendBtn.addEventListener('click', () => {
+        const originIdx = resolveTrendOriginIdx();
+        if (!originIdx) {
+          showToast('請先點選任一格或在「尋找」輸入起點數值');
+          return;
+        }
+        if (originIdx === 1) {
+          showToast('中心點 1 無法計算方向，請選擇其他格子');
+          return;
+        }
+        if (state.upTrendOriginIdx === originIdx) {
+          state.upTrendOriginIdx = null;
+        } else {
+          state.upTrendOriginIdx = originIdx;
+        }
+        refreshCellStyles();
+      });
+
+      // 向下趨勢按鈕
+      dom.downTrendBtn.addEventListener('click', () => {
+        const originIdx = resolveTrendOriginIdx();
+        if (!originIdx) {
+          showToast('請先點選任一格或在「尋找」輸入起點數值');
+          return;
+        }
+        if (originIdx === 1) {
+          showToast('中心點 1 無法計算方向，請選擇其他格子');
+          return;
+        }
+        if (state.downTrendOriginIdx === originIdx) {
+          state.downTrendOriginIdx = null;
+        } else {
+          state.downTrendOriginIdx = originIdx;
+        }
+        refreshCellStyles();
+      });
+
+      // 放大 / 縮小 / 重設 / 適配螢幕
+      dom.zoomOutBtn.addEventListener('click', () => {
+        state.zoom = Math.max(40, state.zoom - 10);
+        applyZoom();
+      });
+      dom.zoomInBtn.addEventListener('click', () => {
+        state.zoom = Math.min(160, state.zoom + 10);
+        applyZoom();
+      });
+      dom.zoomResetBtn.addEventListener('click', () => {
+        state.zoom = 100;
+        applyZoom();
+      });
+      dom.fitZoomBtn.addEventListener('click', () => {
+        fitToScreen(false);
+      });
+
+      // 十字線 / 對角線開關
+      dom.toggleCrossBtn.addEventListener('click', () => {
+        state.showCross = !state.showCross;
+        drawAngleLines();
+        syncToolbarButtons();
+      });
+      dom.toggleDiagBtn.addEventListener('click', () => {
+        state.showDiag = !state.showDiag;
+        drawAngleLines();
+        syncToolbarButtons();
+      });
+
+      // 選取模式 ↖
+      dom.selectModeBtn.addEventListener('click', () => {
+        state.toolMode = 'select';
+        syncPaletteActiveUI();
+      });
+
+      // 自訂換色按鈕
+      const activateCustomColor = () => {
+        state.toolMode = 'paint';
+        state.isCustomColor = true;
+        state.activeColor = dom.customColorInput.value;
+        syncPaletteActiveUI();
+      };
+      dom.customColorInput.addEventListener('input', activateCustomColor);
+      dom.customColorInput.addEventListener('change', activateCustomColor);
+      dom.customColorLabel.addEventListener('click', activateCustomColor);
+
+      // 清除按鈕
+      dom.clearAllBtn.addEventListener('click', () => {
+        state.paintedCells.clear();
+        state.upTrendOriginIdx = null;
+        state.downTrendOriginIdx = null;
+        refreshCellStyles();
+        showToast('已清除所有上色與趨勢標示');
+      });
+
+      // 匯出圖檔與彈窗控制
+      dom.exportImgBtn.addEventListener('click', exportGridImage);
+      dom.closeExportModalBtn.addEventListener('click', closeExportModal);
+      dom.exportModal.addEventListener('click', (e) => {
+        if (e.target === dom.exportModal) closeExportModal();
+      });
+      dom.copyExportImgBtn.addEventListener('click', async () => {
+        if (!state.exportBlob) return;
+        try {
+          if (navigator.clipboard && window.ClipboardItem) {
+            await navigator.clipboard.write([
+              new ClipboardItem({ 'image/png': state.exportBlob })
+            ]);
+            showToast('已複製圖片至剪貼簿');
+          } else {
+            showToast('此瀏覽器不支援直接複製圖片，請使用下載或右鍵另存');
+          }
+        } catch (err) {
+          showToast('預覽環境限制剪貼簿存取，請點「下載 PNG」或長按圖片儲存');
+        }
+      });
+
+      // ==========================================
+      // 10. 初始化啟動
+      // ==========================================
+      renderPalette();
+      renderGrid();
+      dom.searchInput.value = '';
+
+      // 手機窄螢幕載入時自動適配一次寬度，讓完整九方圖一眼可見
+      if (window.innerWidth < 640) {
+        requestAnimationFrame(() => fitToScreen(true));
+      }
+    })();
+  </script>
+</body>
+</html>
