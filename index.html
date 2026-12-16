@@ -456,21 +456,18 @@
         paintedCells: new Map(),  // Map<idx, hexColor>
         isMouseDown: false,
         dragPaintAction: 'add',   // 'add' | 'remove'
+        touchStart: null,         // 追蹤觸控起點，區分「點擊」與「滑動捲動」
+        lastPointerHandledAt: 0,  // 避免 pointerup 與 click 重複觸發
         exportBlobUrl: null,
         exportBlob: null
       };
 
-      let gridData = {
-        size: 17,
-        center: 8,
-        matrix: [],
-        byIdx: new Map(),
-        byCoord: new Map()
-      };
-
-      const cellElements = new Map();
-
+      // DOM 元素快取
       const dom = {
+        canvasArea: document.getElementById('canvasArea'),
+        tableWrapper: document.getElementById('tableWrapper'),
+        gannTable: document.getElementById('gannTable'),
+        angleOverlay: document.getElementById('angleOverlay'),
         ringInput: document.getElementById('ringInput'),
         searchInput: document.getElementById('searchInput'),
         searchBtn: document.getElementById('searchBtn'),
@@ -478,9 +475,6 @@
         zoomResetBtn: document.getElementById('zoomResetBtn'),
         zoomInBtn: document.getElementById('zoomInBtn'),
         fitZoomBtn: document.getElementById('fitZoomBtn'),
-        toggleToolsBtn: document.getElementById('toggleToolsBtn'),
-        toggleToolsLabel: document.getElementById('toggleToolsLabel'),
-        collapsibleTools: document.getElementById('collapsibleTools'),
         toggleCrossBtn: document.getElementById('toggleCrossBtn'),
         toggleDiagBtn: document.getElementById('toggleDiagBtn'),
         selectModeBtn: document.getElementById('selectModeBtn'),
@@ -490,23 +484,28 @@
         clearAllBtn: document.getElementById('clearAllBtn'),
         upTrendBtn: document.getElementById('upTrendBtn'),
         downTrendBtn: document.getElementById('downTrendBtn'),
+        toggleToolsBtn: document.getElementById('toggleToolsBtn'),
+        toggleToolsLabel: document.getElementById('toggleToolsLabel'),
+        collapsibleTools: document.getElementById('collapsibleTools'),
         exportImgBtn: document.getElementById('exportImgBtn'),
-        canvasArea: document.getElementById('canvasArea'),
-        tableWrapper: document.getElementById('tableWrapper'),
-        gannTable: document.getElementById('gannTable'),
-        angleOverlay: document.getElementById('angleOverlay'),
-        cellTooltip: document.getElementById('cellTooltip'),
-        toast: document.getElementById('toast'),
-        toastMsg: document.getElementById('toastMsg'),
         exportModal: document.getElementById('exportModal'),
         closeExportModalBtn: document.getElementById('closeExportModalBtn'),
         exportPreviewImg: document.getElementById('exportPreviewImg'),
         copyExportImgBtn: document.getElementById('copyExportImgBtn'),
-        downloadExportLink: document.getElementById('downloadExportLink')
+        downloadExportLink: document.getElementById('downloadExportLink'),
+        cellTooltip: document.getElementById('cellTooltip'),
+        toast: document.getElementById('toast'),
+        toastMsg: document.getElementById('toastMsg')
       };
 
+      // 矩陣快取結構
+      let matrix = [];            // 2D 陣列 [row][col] -> cellData
+      let cellByIdx = new Map();  // idx -> cellData
+      let cellByCoord = new Map();// "dx,dy" -> cellData
+      let cellElements = new Map();// idx -> <td>
+
       // ==========================================
-      // 2. 工具函式
+      // 2. 工具函式與螺旋矩陣建構
       // ==========================================
       let toastTimer = null;
       function showToast(msg) {
@@ -520,331 +519,294 @@
         }, 2200);
       }
 
-      function formatNum(val) {
-        return Number.isInteger(val) ? String(val) : Number(val.toFixed(2)).toString();
+      function formatNum(num) {
+        if (!Number.isFinite(num)) return '';
+        return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(4)));
       }
 
-      function getContrastTextColor(hex) {
-        const clean = hex.replace('#', '');
-        const r = parseInt(clean.substring(0, 2), 16);
-        const g = parseInt(clean.substring(2, 4), 16);
-        const b = parseInt(clean.substring(4, 6), 16);
-        const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-        return yiq >= 150 ? '#0f172a' : '#ffffff';
-      }
-
-      /** 取得相對中心的角度 (0°=左, 90°=上, 180°=右, 270°=下，順時針遞增) */
+      /** 計算某格相對中心 (0,0) 的角度（以正左方 2 為 0°，順時針遞增 0°~359°） */
       function getAngleDeg(dx, dy) {
         if (dx === 0 && dy === 0) return 0;
-        let deg = (Math.atan2(dy, dx) * 180) / Math.PI; // 東=0, 南=90, 西=±180, 北=-90
-        deg = (deg + 180 + 360) % 360;                  // 轉為 西(左)=0°, 北(上)=90°, 東(右)=180°, 南(下)=270°
-        return Math.round(deg * 10) / 10;
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 180;
+        deg = ((deg % 360) + 360) % 360;
+        return Math.round(deg);
       }
 
-      // ==========================================
-      // 3. 順時針螺旋矩陣建構（中心 1，2 在左側）
-      // ==========================================
-      function buildSpiralMatrix(rings) {
-        const size = rings * 2 + 1;
-        const center = rings;
-        const matrix = Array.from({ length: size }, () => Array(size).fill(null));
-        const byIdx = new Map();
-        const byCoord = new Map();
-
-        const putCell = (dx, dy, idx, ring) => {
-          const row = center + dy;
-          const col = center + dx;
-          const cell = { idx, val: idx, row, col, dx, dy, ring };
-          matrix[row][col] = cell;
-          byIdx.set(idx, cell);
-          byCoord.set(`${dx},${dy}`, cell);
-        };
-
-        // 中心 1
-        putCell(0, 0, 1, 0);
-
-        let idx = 2;
-        for (let r = 1; r <= rings; r++) {
-          let x = -r;
-          let y = r - 1;
-
-          // 1) 向上：(-r, r-1) -> (-r, -r) 共 2r 格
-          for (let i = 0; i < 2 * r; i++) {
-            putCell(x, y, idx++, r);
-            if (i < 2 * r - 1) y--;
-          }
-          // 2) 向右：(-r+1, -r) -> (r, -r) 共 2r 格
-          for (let i = 0; i < 2 * r; i++) {
-            x++;
-            putCell(x, y, idx++, r);
-          }
-          // 3) 向下：(r, -r+1) -> (r, r) 共 2r 格
-          for (let i = 0; i < 2 * r; i++) {
-            y++;
-            putCell(x, y, idx++, r);
-          }
-          // 4) 向左：(r-1, r) -> (-r, r) 共 2r 格
-          for (let i = 0; i < 2 * r; i++) {
-            x--;
-            putCell(x, y, idx++, r);
-          }
-        }
-
-        return { size, center, matrix, byIdx, byCoord };
-      }
-
-      // ==========================================
-      // 4. 江恩 8 方位幾何趨勢演算法
-      // ==========================================
-      function getSectorDirection(dx, dy) {
-        // 螢幕座標 (dx 右為正, dy 下為正)，取數學角度 (-dy, dx) 判斷 8 方位扇區
-        const deg = (Math.atan2(-dy, dx) * 180) / Math.PI;
-        const norm = (deg + 360) % 360;
-        const sector = Math.floor(((norm + 22.5) % 360) / 45);
-        // 0:E, 1:NE, 2:N, 3:NW, 4:W, 5:SW, 6:S, 7:SE
-        const dirs = [
-          { x: 1, y: 0 },   // E
-          { x: 1, y: -1 },  // NE
-          { x: 0, y: -1 },  // N
-          { x: -1, y: -1 }, // NW
-          { x: -1, y: 0 },  // W
-          { x: -1, y: 1 },  // SW
-          { x: 0, y: 1 },   // S
-          { x: 1, y: 1 }    // SE
-        ];
-        return dirs[sector];
+      /** 依據亮度決定文字顏色（確保深色塗色時數字依然清晰） */
+      function getContrastTextColor(hex) {
+        const clean = hex.replace('#', '');
+        if (clean.length !== 6) return '#0f172a';
+        const r = parseInt(clean.slice(0, 2), 16);
+        const g = parseInt(clean.slice(2, 4), 16);
+        const b = parseInt(clean.slice(4, 6), 16);
+        const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        return luminance < 0.52 ? '#ffffff' : '#0f172a';
       }
 
       /**
-       * 計算向上／向下趨勢的範圍格子集合
-       * - 主線：由起點沿 180° 反方向前進
-       * - 副線：由交點（或中心 1）沿 +90° CW（向上趨勢）或 -90° CCW（向下趨勢）前進
-       * - 向上趨勢包含第一個 > 起點數值的格子並停止；向下趨勢不包含該格並停止
+       * 建構江恩九方圖順時針螺旋矩陣：
+       * 中心為 1 (dx=0, dy=0)，2 在左側 (dx=-1, dy=0)，順時針向外展開，每圈 8, 16, 24... 格
        */
-      function computeTrend(originIdx, type) {
-        const result = new Set();
-        const origin = gridData.byIdx.get(originIdx);
+      function buildSpiralMatrix(rings) {
+        const size = 2 * rings + 1;
+        const center = rings;
+        matrix = Array.from({ length: size }, () => Array(size).fill(null));
+        cellByIdx.clear();
+        cellByCoord.clear();
+
+        const place = (dx, dy, idx) => {
+          const row = center + dy;
+          const col = center + dx;
+          const ring = Math.max(Math.abs(dx), Math.abs(dy));
+          const cell = { idx, val: idx, dx, dy, row, col, ring };
+          matrix[row][col] = cell;
+          cellByIdx.set(idx, cell);
+          cellByCoord.set(`${dx},${dy}`, cell);
+        };
+
+        let idx = 1;
+        place(0, 0, idx++);
+
+        for (let r = 1; r <= rings; r++) {
+          // 1. 左邊由下往上：dx = -r, dy = r-1 -> -r
+          for (let y = r - 1; y >= -r; y--) place(-r, y, idx++);
+          // 2. 上邊由左往右：dx = -r+1 -> r, dy = -r
+          for (let x = -r + 1; x <= r; x++) place(x, -r, idx++);
+          // 3. 右邊由上往下：dx = r, dy = -r+1 -> r
+          for (let y = -r + 1; y <= r; y++) place(r, y, idx++);
+          // 4. 下邊由右往左：dx = r-1 -> -r, dy = r
+          for (let x = r - 1; x >= -r; x--) place(x, r, idx++);
+        }
+      }
+
+      // ==========================================
+      // 3. 江恩 8 方位幾何趨勢演算法
+      // ==========================================
+      /**
+       * 判定起點 (dx, dy) 所屬的 8 大方位單位向量
+       */
+      function getSectorDir(dx, dy) {
+        const angle = (Math.atan2(dy, dx) * 180) / Math.PI; // -180 ~ 180
+        const sector = Math.round(angle / 45);
+        const map = {
+          0: { x: 1, y: 0 },    // 東 (E)
+          1: { x: 1, y: 1 },    // 東南 (SE)
+          2: { x: 0, y: 1 },    // 南 (S)
+          3: { x: -1, y: 1 },   // 西南 (SW)
+          4: { x: -1, y: 0 },   // 西 (W)
+          '-4': { x: -1, y: 0 },// 西 (W)
+          '-3': { x: -1, y: -1 },// 西北 (NW)
+          '-2': { x: 0, y: -1 }, // 北 (N)
+          '-1': { x: 1, y: -1 }  // 東北 (NE)
+        };
+        return map[sector] || { x: 1, y: 0 };
+      }
+
+      /**
+       * 計算向上／向下趨勢的範圍格集合（不含起點本身）
+       * - direction = 'up'：180° 主線 + 順時針 90° 副線，遇到首個 > originIdx 的格子時「包含該格並停止」
+       * - direction = 'down'：180° 主線 + 逆時針 90° 副線，遇到首個 > originIdx 的格子時「不包含並停止」
+       */
+      function computeTrendRange(originIdx, direction) {
+        const rangeSet = new Set();
+        const origin = cellByIdx.get(originIdx);
         if (!origin || (origin.dx === 0 && origin.dy === 0)) {
-          return result;
+          return rangeSet;
         }
 
-        const dir = getSectorDirection(origin.dx, origin.dy);
+        const dir = getSectorDir(origin.dx, origin.dy);
         const opp = { x: -dir.x, y: -dir.y };
-        // 螢幕座標下：(vx, vy) 順時針 90° 為 (-vy, vx)；逆時針 90° 為 (vy, -vx)
-        const side = type === 'up'
+        // 螢幕座標系 (x 向右, y 向下)：CW 90° = (-uy, ux)，CCW 90° = (uy, -ux)
+        const side = direction === 'up'
           ? { x: -dir.y, y: dir.x }
           : { x: dir.y, y: -dir.x };
 
-        const limit = state.rings;
-        const maxSteps = limit * 2 + 2;
-
-        // 1) 主線：起點沿 opp 方向走
-        let cx = origin.dx;
-        let cy = origin.dy;
-        for (let step = 0; step <= maxSteps; step++) {
-          const cell = gridData.byCoord.get(`${cx},${cy}`);
+        // 1) 180° 主線：從起點出發沿 opp 方向延伸
+        for (let s = 1; s <= state.rings * 3; s++) {
+          const nx = origin.dx + s * opp.x;
+          const ny = origin.dy + s * opp.y;
+          const cell = cellByCoord.get(`${nx},${ny}`);
           if (!cell) break;
 
-          if (step === 0) {
-            result.add(cell.idx);
-          } else if (cell.val <= origin.val) {
-            result.add(cell.idx);
-          } else {
-            // 超過起點數值：向上趨勢納入首格後停止，向下趨勢直接停止
-            if (type === 'up') {
-              result.add(cell.idx);
-            }
+          if (cell.idx > originIdx) {
+            if (direction === 'up') rangeSet.add(cell.idx);
             break;
           }
-          cx += opp.x;
-          cy += opp.y;
+          rangeSet.add(cell.idx);
         }
 
-        // 2) 副線：由交點參數 tStart 開始沿 side 方向走
+        // 2) ±90° 副線：通過中心 (0,0)，從與主線交點（或中心）沿 side 方向延伸
         const denom = side.x * side.x + side.y * side.y;
         const tInter = (origin.dx * side.x + origin.dy * side.y) / denom;
         const tStart = Math.min(0, Math.trunc(tInter));
 
-        for (let t = tStart; t <= maxSteps; t++) {
-          const sx = t * side.x;
-          const sy = t * side.y;
-          const cell = gridData.byCoord.get(`${sx},${sy}`);
-          if (!cell) break;
+        for (let t = tStart; t <= state.rings * 3; t++) {
+          const nx = t * side.x;
+          const ny = t * side.y;
+          const cell = cellByCoord.get(`${nx},${ny}`);
+          if (!cell) {
+            if (t >= 0) break;
+            continue;
+          }
+          if (cell.idx === originIdx) continue;
 
-          if (cell.val <= origin.val) {
-            result.add(cell.idx);
-          } else {
-            if (type === 'up') {
-              result.add(cell.idx);
-            }
+          if (cell.idx > originIdx) {
+            if (direction === 'up') rangeSet.add(cell.idx);
             break;
           }
+          rangeSet.add(cell.idx);
         }
 
-        return result;
+        return rangeSet;
       }
 
       // ==========================================
-      // 5. 角度線 SVG 繪製與樣式刷新
+      // 4. 畫面渲染：色盤、角度線、網格與樣式同步
       // ==========================================
+      function renderPalette() {
+        dom.paletteContainer.innerHTML = '';
+        PRESET_COLORS.forEach((c) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.title = `${c.name}色`;
+          btn.dataset.hex = c.hex;
+          btn.style.backgroundColor = c.hex;
+          btn.className = 'w-7 h-7 sm:w-6 sm:h-6 rounded border border-slate-300 cursor-pointer hover:scale-105 transition-transform';
+          btn.addEventListener('click', () => {
+            state.toolMode = 'paint';
+            state.activeColor = c.hex;
+            state.isCustomColor = false;
+            syncPaletteActiveUI();
+          });
+          dom.paletteContainer.appendChild(btn);
+        });
+        syncPaletteActiveUI();
+      }
+
+      function syncPaletteActiveUI() {
+        dom.selectModeBtn.classList.toggle('swatch-active', state.toolMode === 'select');
+
+        dom.paletteContainer.querySelectorAll('button').forEach((btn) => {
+          const active = state.toolMode === 'paint' && !state.isCustomColor && btn.dataset.hex === state.activeColor;
+          btn.classList.toggle('swatch-active', active);
+        });
+
+        dom.customColorLabel.classList.toggle(
+          'swatch-active',
+          state.toolMode === 'paint' && state.isCustomColor
+        );
+      }
+
+      function syncToolbarButtons() {
+        // 十字線開關樣式
+        if (state.showCross) {
+          dom.toggleCrossBtn.className = 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-emerald-50 text-emerald-700 border border-emerald-300';
+        } else {
+          dom.toggleCrossBtn.className = 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-white text-slate-400 border border-slate-200';
+        }
+
+        // 對角線開關樣式
+        if (state.showDiag) {
+          dom.toggleDiagBtn.className = 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-rose-50 text-rose-700 border border-rose-300';
+        } else {
+          dom.toggleDiagBtn.className = 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-white text-slate-400 border border-slate-200';
+        }
+
+        // 向上趨勢按鈕狀態
+        if (state.upTrendOriginIdx !== null) {
+          dom.upTrendBtn.className = 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-rose-600 bg-rose-600 text-white shadow-sm transition-all whitespace-nowrap';
+        } else {
+          dom.upTrendBtn.className = 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-rose-300 bg-white text-rose-600 hover:bg-rose-50 transition-all whitespace-nowrap';
+        }
+
+        // 向下趨勢按鈕狀態
+        if (state.downTrendOriginIdx !== null) {
+          dom.downTrendBtn.className = 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-emerald-600 bg-emerald-600 text-white shadow-sm transition-all whitespace-nowrap';
+        } else {
+          dom.downTrendBtn.className = 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-emerald-400 bg-white text-emerald-700 hover:bg-emerald-50 transition-all whitespace-nowrap';
+        }
+      }
+
+      /** 繪製精準通過中心格的十字線（細綠）與對角線（細紅虛線） */
       function drawAngleLines() {
         const w = dom.gannTable.offsetWidth;
         const h = dom.gannTable.offsetHeight;
         if (!w || !h) return;
 
         dom.angleOverlay.setAttribute('viewBox', `0 0 ${w} ${h}`);
-        dom.angleOverlay.innerHTML = '';
+        const cx = w / 2;
+        const cy = h / 2;
+        let svgContent = '';
 
-        const centerCell = cellElements.get(1);
-        if (!centerCell) return;
-
-        const cx = centerCell.offsetLeft + centerCell.offsetWidth / 2;
-        const cy = centerCell.offsetTop + centerCell.offsetHeight / 2;
-
-        const ns = 'http://www.w3.org/2000/svg';
-        const addLine = (x1, y1, x2, y2, stroke, width, dash = '') => {
-          const line = document.createElementNS(ns, 'line');
-          line.setAttribute('x1', x1);
-          line.setAttribute('y1', y1);
-          line.setAttribute('x2', x2);
-          line.setAttribute('y2', y2);
-          line.setAttribute('stroke', stroke);
-          line.setAttribute('stroke-width', width);
-          if (dash) line.setAttribute('stroke-dasharray', dash);
-          dom.angleOverlay.appendChild(line);
-        };
-
-        // 細綠十字線 (0°/90°/180°/270°)
         if (state.showCross) {
-          addLine(0, cy, w, cy, '#16a34a', '1.3');
-          addLine(cx, 0, cx, h, '#16a34a', '1.3');
+          svgContent += `
+            <line x1="0" y1="${cy}" x2="${w}" y2="${cy}" stroke="#16a34a" stroke-width="1.25" stroke-opacity="0.88" />
+            <line x1="${cx}" y1="0" x2="${cx}" y2="${h}" stroke="#16a34a" stroke-width="1.25" stroke-opacity="0.88" />
+          `;
         }
 
-        // 細紅虛線對角線 (45°/135°/225°/315°)
         if (state.showDiag) {
-          addLine(0, 0, w, h, '#dc2626', '1.2', '4,3');
-          addLine(w, 0, 0, h, '#dc2626', '1.2', '4,3');
+          svgContent += `
+            <line x1="0" y1="0" x2="${w}" y2="${h}" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="4 3" stroke-opacity="0.85" />
+            <line x1="${w}" y1="0" x2="0" y2="${h}" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="4 3" stroke-opacity="0.85" />
+          `;
         }
+
+        dom.angleOverlay.innerHTML = svgContent;
       }
 
+      /** 更新所有格子的趨勢顏色、自選塗色與選取藍框 */
       function refreshCellStyles() {
-        const upRange = state.upTrendOriginIdx ? computeTrend(state.upTrendOriginIdx, 'up') : new Set();
-        const downRange = state.downTrendOriginIdx ? computeTrend(state.downTrendOriginIdx, 'down') : new Set();
+        const greenSet = new Set();
+        const redSet = new Set();
 
-        for (const [idx, td] of cellElements.entries()) {
-          const cell = gridData.byIdx.get(idx);
-          if (!cell) continue;
+        // 向上趨勢：起點綠、範圍紅
+        if (state.upTrendOriginIdx !== null && cellByIdx.has(state.upTrendOriginIdx)) {
+          greenSet.add(state.upTrendOriginIdx);
+          const upRange = computeTrendRange(state.upTrendOriginIdx, 'up');
+          upRange.forEach((id) => redSet.add(id));
+        }
 
-          // 重置 inline 樣式與趨勢 class
+        // 向下趨勢：起點紅、範圍綠
+        if (state.downTrendOriginIdx !== null && cellByIdx.has(state.downTrendOriginIdx)) {
+          redSet.add(state.downTrendOriginIdx);
+          const downRange = computeTrendRange(state.downTrendOriginIdx, 'down');
+          downRange.forEach((id) => greenSet.add(id));
+        }
+
+        cellElements.forEach((td, idx) => {
+          td.classList.remove('trend-green', 'trend-red', 'trend-both', 'cell-selected');
           td.style.backgroundColor = '';
           td.style.color = '';
-          td.classList.remove('trend-green', 'trend-red', 'trend-both', 'cell-selected');
 
-          // 判斷是否為紅／綠標示
-          // 規則：向上趨勢 -> 起點綠、範圍紅；向下趨勢 -> 起點紅、範圍綠
-          let hasGreen = false;
-          let hasRed = false;
-
-          if (state.upTrendOriginIdx && upRange.has(idx)) {
-            if (idx === state.upTrendOriginIdx) {
-              hasGreen = true;
-            } else {
-              hasRed = true;
+          const customHex = state.paintedCells.get(idx);
+          if (customHex) {
+            td.style.backgroundColor = customHex;
+            td.style.color = getContrastTextColor(customHex);
+          } else {
+            const isGreen = greenSet.has(idx);
+            const isRed = redSet.has(idx);
+            if (isGreen && isRed) {
+              td.classList.add('trend-both');
+            } else if (isGreen) {
+              td.classList.add('trend-green');
+            } else if (isRed) {
+              td.classList.add('trend-red');
             }
-          }
-
-          if (state.downTrendOriginIdx && downRange.has(idx)) {
-            if (idx === state.downTrendOriginIdx) {
-              hasRed = true;
-            } else {
-              hasGreen = true;
-            }
-          }
-
-          // 自選上色優先度最高
-          if (state.paintedCells.has(idx)) {
-            const hex = state.paintedCells.get(idx);
-            td.style.backgroundColor = hex;
-            td.style.color = getContrastTextColor(hex);
-          } else if (hasGreen && hasRed) {
-            td.classList.add('trend-both');
-          } else if (hasGreen) {
-            td.classList.add('trend-green');
-          } else if (hasRed) {
-            td.classList.add('trend-red');
           }
 
           if (state.selectedIdx === idx) {
             td.classList.add('cell-selected');
           }
-        }
-
-        syncToolbarButtons();
+        });
       }
 
-      function syncToolbarButtons() {
-        dom.toggleCrossBtn.className = state.showCross
-          ? 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-emerald-50 text-emerald-700 border border-emerald-300'
-          : 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-white text-slate-400 border border-slate-200';
-
-        dom.toggleDiagBtn.className = state.showDiag
-          ? 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-rose-50 text-rose-700 border border-rose-300'
-          : 'flex items-center gap-1.5 px-2 py-1.5 sm:py-1 rounded text-xs font-semibold transition-all bg-white text-slate-400 border border-slate-200';
-
-        const upActive = Boolean(state.upTrendOriginIdx && gridData.byIdx.has(state.upTrendOriginIdx));
-        dom.upTrendBtn.className = upActive
-          ? 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-rose-600 bg-rose-600 text-white shadow-sm transition-all whitespace-nowrap'
-          : 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-rose-300 bg-white text-rose-600 hover:bg-rose-50 transition-all whitespace-nowrap';
-
-        const downActive = Boolean(state.downTrendOriginIdx && gridData.byIdx.has(state.downTrendOriginIdx));
-        dom.downTrendBtn.className = downActive
-          ? 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-emerald-600 bg-emerald-600 text-white shadow-sm transition-all whitespace-nowrap'
-          : 'flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded text-xs font-semibold border border-emerald-400 bg-white text-emerald-700 hover:bg-emerald-50 transition-all whitespace-nowrap';
-      }
-
-      function applyZoom() {
-        const sizePx = Math.max(16, Math.round(36 * (state.zoom / 100)));
-        const fontPx = Math.max(8, Math.round(12 * (state.zoom / 100)));
-        document.documentElement.style.setProperty('--cell-size', `${sizePx}px`);
-        document.documentElement.style.setProperty('--cell-font', `${fontPx}px`);
-        dom.zoomResetBtn.textContent = `${state.zoom}%`;
-        requestAnimationFrame(drawAngleLines);
-      }
-
-      /** 自動計算縮放比例以符合目前螢幕寬度（特別適合手機檢視） */
-      function fitToScreen(silent = false) {
-        const availableW = Math.max(240, dom.canvasArea.clientWidth - 28);
-        const idealCell = Math.floor(availableW / gridData.size);
-        const targetZoom = Math.max(40, Math.min(120, Math.floor((idealCell / 36) * 100)));
-        state.zoom = targetZoom;
-        applyZoom();
-        if (!silent) {
-          showToast(`已自動縮放至 ${state.zoom}% 符合螢幕寬度`);
-        }
-      }
-
-      // ==========================================
-      // 6. 網格渲染與互動邏輯
-      // ==========================================
-      function selectCell(idx, scrollIntoView = false) {
-        const cell = gridData.byIdx.get(idx);
+      function selectCell(idx) {
+        const cell = cellByIdx.get(idx);
         if (!cell) return;
-
         state.selectedIdx = idx;
         dom.searchInput.value = formatNum(cell.val);
-
-        // 更新按鈕提示文字，標示目前預設起點
-        dom.upTrendBtn.title = `顯示向上趨勢範圍（起點：${formatNum(cell.val)}）`;
-        dom.downTrendBtn.title = `顯示向下趨勢範圍（起點：${formatNum(cell.val)}）`;
-
         refreshCellStyles();
-
-        if (scrollIntoView) {
-          const td = cellElements.get(idx);
-          if (td) {
-            td.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-          }
-        }
       }
 
       function applyPaintToCell(idx, action) {
@@ -856,52 +818,79 @@
         refreshCellStyles();
       }
 
-      function renderGrid() {
-        gridData = buildSpiralMatrix(state.rings);
-        cellElements.clear();
-        dom.gannTable.innerHTML = '';
+      /** 統一處理單格點擊（選取、填入尋找欄，若為上色模式則切換顏色） */
+      function activateCell(idx) {
+        selectCell(idx);
+        if (state.toolMode === 'paint') {
+          const existing = state.paintedCells.get(idx);
+          const action = existing === state.activeColor ? 'remove' : 'add';
+          applyPaintToCell(idx, action);
+        }
+      }
 
-        // 若原有選取或趨勢起點超出新範圍則清空
-        if (state.selectedIdx && !gridData.byIdx.has(state.selectedIdx)) state.selectedIdx = null;
-        if (state.upTrendOriginIdx && !gridData.byIdx.has(state.upTrendOriginIdx)) state.upTrendOriginIdx = null;
-        if (state.downTrendOriginIdx && !gridData.byIdx.has(state.downTrendOriginIdx)) state.downTrendOriginIdx = null;
+      /** 渲染完整九方圖表格並綁定滑鼠／觸控互動 */
+      function renderGrid() {
+        dom.gannTable.innerHTML = '';
+        cellElements.clear();
 
         const tbody = document.createElement('tbody');
+        const size = matrix.length;
 
-        for (let r = 0; r < gridData.size; r++) {
+        for (let r = 0; r < size; r++) {
           const tr = document.createElement('tr');
-          for (let c = 0; c < gridData.size; c++) {
-            const cell = gridData.matrix[r][c];
+          for (let c = 0; c < size; c++) {
+            const cell = matrix[r][c];
             const td = document.createElement('td');
-            td.className = `gann-cell tabular-nums ${cell.ring % 2 === 0 ? 'ring-even' : 'ring-odd'}${cell.idx === 1 ? ' cell-center' : ''}`;
+            td.className = `gann-cell tabular-nums ${cell.ring % 2 === 0 ? 'ring-even' : 'ring-odd'}`;
+            if (cell.idx === 1) td.classList.add('cell-center');
             td.textContent = formatNum(cell.val);
             td.dataset.idx = cell.idx;
 
-            // 滑鼠支援按下與拖曳連續上色；觸控採點擊事件以免與手指捲動畫布衝突
+            // 滑鼠支援按下與拖曳連續上色；觸控記錄起點，放開且未滑動才觸發
             td.addEventListener('pointerdown', (e) => {
-              if (e.pointerType !== 'mouse' || e.button !== 0) return;
-              state.isMouseDown = true;
-              selectCell(cell.idx);
+              if (e.pointerType === 'mouse') {
+                if (e.button !== 0) return;
+                state.isMouseDown = true;
+                state.lastPointerHandledAt = Date.now();
+                selectCell(cell.idx);
 
-              if (state.toolMode === 'paint') {
-                const existing = state.paintedCells.get(cell.idx);
-                state.dragPaintAction = existing === state.activeColor ? 'remove' : 'add';
-                applyPaintToCell(cell.idx, state.dragPaintAction);
+                if (state.toolMode === 'paint') {
+                  const existing = state.paintedCells.get(cell.idx);
+                  state.dragPaintAction = existing === state.activeColor ? 'remove' : 'add';
+                  applyPaintToCell(cell.idx, state.dragPaintAction);
+                }
+              } else {
+                state.touchStart = {
+                  idx: cell.idx,
+                  x: e.clientX,
+                  y: e.clientY,
+                  moved: false
+                };
               }
             });
 
-            td.addEventListener('click', (e) => {
+            td.addEventListener('pointerup', (e) => {
               if (e.pointerType === 'mouse') return;
-              selectCell(cell.idx);
-
-              if (state.toolMode === 'paint') {
-                const existing = state.paintedCells.get(cell.idx);
-                const action = existing === state.activeColor ? 'remove' : 'add';
-                applyPaintToCell(cell.idx, action);
+              if (
+                state.touchStart &&
+                state.touchStart.idx === cell.idx &&
+                !state.touchStart.moved
+              ) {
+                state.lastPointerHandledAt = Date.now();
+                activateCell(cell.idx);
               }
+              state.touchStart = null;
             });
 
-            td.addEventListener('mouseenter', (e) => {
+            // 通用備援 click（鍵盤或無 PointerEvent 裝置），並防止與 pointer 事件重複觸發
+            td.addEventListener('click', () => {
+              if (Date.now() - state.lastPointerHandledAt < 500) return;
+              activateCell(cell.idx);
+            });
+
+            // 僅限滑鼠裝置觸發拖曳上色與懸停提示，避免 iOS Safari 觸控吞掉點擊事件
+            td.addEventListener('pointerenter', (e) => {
+              if (e.pointerType !== 'mouse') return;
               if (state.isMouseDown && state.toolMode === 'paint') {
                 applyPaintToCell(cell.idx, state.dragPaintAction);
               }
@@ -912,14 +901,16 @@
               dom.cellTooltip.style.top = `${e.clientY + 12}px`;
             });
 
-            td.addEventListener('mousemove', (e) => {
+            td.addEventListener('pointermove', (e) => {
+              if (e.pointerType !== 'mouse') return;
               if (!dom.cellTooltip.classList.contains('hidden')) {
                 dom.cellTooltip.style.left = `${e.clientX + 12}px`;
                 dom.cellTooltip.style.top = `${e.clientY + 12}px`;
               }
             });
 
-            td.addEventListener('mouseleave', () => {
+            td.addEventListener('pointerleave', (e) => {
+              if (e.pointerType !== 'mouse') return;
               dom.cellTooltip.classList.add('hidden');
             });
 
@@ -930,202 +921,218 @@
         }
 
         dom.gannTable.appendChild(tbody);
-        applyZoom();
         refreshCellStyles();
+        requestAnimationFrame(drawAngleLines);
       }
 
       // ==========================================
-      // 7. 色盤渲染與模式切換
+      // 5. 縮放與適配螢幕控制
       // ==========================================
-      function syncPaletteActiveUI() {
-        dom.selectModeBtn.classList.toggle('swatch-active', state.toolMode === 'select');
-
-        const swatches = dom.paletteContainer.querySelectorAll('button');
-        swatches.forEach((btn) => {
-          const isMatch = state.toolMode === 'paint' && !state.isCustomColor && btn.dataset.hex === state.activeColor;
-          btn.classList.toggle('swatch-active', isMatch);
-        });
-
-        dom.customColorLabel.classList.toggle('swatch-active', state.toolMode === 'paint' && state.isCustomColor);
+      function applyZoom(percent) {
+        const clamped = Math.max(40, Math.min(200, Math.round(percent)));
+        state.zoom = clamped;
+        const cellPx = Math.max(16, Math.round((36 * clamped) / 100));
+        const fontPx = Math.max(8, Math.round((12 * clamped) / 100));
+        document.documentElement.style.setProperty('--cell-size', `${cellPx}px`);
+        document.documentElement.style.setProperty('--cell-font', `${fontPx}px`);
+        dom.zoomResetBtn.textContent = `${clamped}%`;
+        requestAnimationFrame(drawAngleLines);
       }
 
-      function renderPalette() {
-        dom.paletteContainer.innerHTML = '';
-        PRESET_COLORS.forEach((item) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.title = `上色：${item.name}`;
-          btn.dataset.hex = item.hex;
-          btn.className = 'w-7 h-7 sm:w-6 sm:h-6 rounded border border-slate-300 cursor-pointer transition-transform hover:scale-105';
-          btn.style.backgroundColor = item.hex;
-          btn.addEventListener('click', () => {
-            state.toolMode = 'paint';
-            state.isCustomColor = false;
-            state.activeColor = item.hex;
-            syncPaletteActiveUI();
-          });
-          dom.paletteContainer.appendChild(btn);
-        });
-        syncPaletteActiveUI();
+      function fitToScreen() {
+        const size = 2 * state.rings + 1;
+        const availW = dom.canvasArea.clientWidth - 28;
+        if (availW <= 0) return;
+        const idealCell = Math.floor(availW / size);
+        const targetZoom = Math.min(100, Math.max(40, Math.floor((idealCell / 36) * 100)));
+        applyZoom(targetZoom);
       }
 
       // ==========================================
-      // 8. 高解析度 PNG 匯出（安全預覽彈窗）
+      // 6. 尋找定位功能
       // ==========================================
-      function exportGridImage() {
+      function jumpToValue(rawVal) {
+        const num = Math.round(Number(rawVal));
+        const maxIdx = (2 * state.rings + 1) ** 2;
+        if (!Number.isFinite(num) || num < 1) {
+          showToast('請輸入大於或等於 1 的整數');
+          return;
+        }
+        if (num > maxIdx) {
+          showToast(`目前 ${state.rings} 圈最大數值為 ${maxIdx}，請增加行列圈數`);
+          return;
+        }
+        selectCell(num);
+        const td = cellElements.get(num);
+        if (td) {
+          td.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        }
+      }
+
+      // ==========================================
+      // 7. 匯出高解析度 PNG 圖檔（安全彈窗預覽）
+      // ==========================================
+      function openExportModal() {
         try {
+          const size = matrix.length;
+          const cellSize = 44;
           const scale = 2;
-          const cellPx = Math.max(28, Math.round(36 * (state.zoom / 100)));
-          const fontPx = Math.max(10, Math.round(12 * (state.zoom / 100)));
-          const totalPx = gridData.size * cellPx;
+          const pad = 16;
+          const totalW = size * cellSize + pad * 2;
+          const totalH = size * cellSize + pad * 2;
 
           const canvas = document.createElement('canvas');
-          canvas.width = totalPx * scale;
-          canvas.height = totalPx * scale;
+          canvas.width = totalW * scale;
+          canvas.height = totalH * scale;
           const ctx = canvas.getContext('2d');
           ctx.scale(scale, scale);
 
-          // 預先取得趨勢集合
-          const upRange = state.upTrendOriginIdx ? computeTrend(state.upTrendOriginIdx, 'up') : new Set();
-          const downRange = state.downTrendOriginIdx ? computeTrend(state.downTrendOriginIdx, 'down') : new Set();
+          // 畫布底色
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, totalW, totalH);
 
-          // 建立綠紅斜紋 Pattern
-          const patCanvas = document.createElement('canvas');
-          patCanvas.width = 16;
-          patCanvas.height = 16;
-          const pctx = patCanvas.getContext('2d');
-          pctx.fillStyle = '#22c55e';
-          pctx.fillRect(0, 0, 16, 16);
-          pctx.strokeStyle = '#f87171';
-          pctx.lineWidth = 6;
-          pctx.beginPath();
-          pctx.moveTo(-4, 12);
-          pctx.lineTo(12, -4);
-          pctx.moveTo(4, 20);
-          pctx.lineTo(20, 4);
-          pctx.stroke();
-          const bothPattern = ctx.createPattern(patCanvas, 'repeat');
+          // 預先計算趨勢標示集合
+          const greenSet = new Set();
+          const redSet = new Set();
+          if (state.upTrendOriginIdx !== null && cellByIdx.has(state.upTrendOriginIdx)) {
+            greenSet.add(state.upTrendOriginIdx);
+            computeTrendRange(state.upTrendOriginIdx, 'up').forEach((id) => redSet.add(id));
+          }
+          if (state.downTrendOriginIdx !== null && cellByIdx.has(state.downTrendOriginIdx)) {
+            redSet.add(state.downTrendOriginIdx);
+            computeTrendRange(state.downTrendOriginIdx, 'down').forEach((id) => greenSet.add(id));
+          }
 
-          // 1) 繪製每一格背景、邊框與數字
+          // 逐格繪製背景、格線與數字
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
 
-          for (let r = 0; r < gridData.size; r++) {
-            for (let c = 0; c < gridData.size; c++) {
-              const cell = gridData.matrix[r][c];
-              const x = c * cellPx;
-              const y = r * cellPx;
+          for (let r = 0; r < size; r++) {
+            for (let c = 0; c < size; c++) {
+              const cell = matrix[r][c];
+              const x = pad + c * cellSize;
+              const y = pad + r * cellSize;
 
-              let bg = cell.ring % 2 === 0 ? '#f7f1c8' : '#e2e4e8';
-              let fg = '#1e293b';
-              let bold = cell.idx === 1;
+              const customHex = state.paintedCells.get(cell.idx);
+              const isGreen = greenSet.has(cell.idx);
+              const isRed = redSet.has(cell.idx);
 
-              let hasGreen = false;
-              let hasRed = false;
+              let textColor = '#1e293b';
+              let isBold = cell.idx === 1;
 
-              if (state.upTrendOriginIdx && upRange.has(cell.idx)) {
-                if (cell.idx === state.upTrendOriginIdx) hasGreen = true;
-                else hasRed = true;
+              if (customHex) {
+                ctx.fillStyle = customHex;
+                ctx.fillRect(x, y, cellSize, cellSize);
+                textColor = getContrastTextColor(customHex);
+              } else if (isGreen && isRed) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(x, y, cellSize, cellSize);
+                ctx.clip();
+                ctx.fillStyle = '#22c55e';
+                ctx.fillRect(x, y, cellSize, cellSize);
+                ctx.strokeStyle = '#f87171';
+                ctx.lineWidth = 6;
+                for (let d = -cellSize; d < cellSize * 2; d += 12) {
+                  ctx.beginPath();
+                  ctx.moveTo(x + d, y);
+                  ctx.lineTo(x + d + cellSize, y + cellSize);
+                  ctx.stroke();
+                }
+                ctx.restore();
+                textColor = '#0f172a';
+                isBold = true;
+              } else if (isGreen) {
+                ctx.fillStyle = '#22c55e';
+                ctx.fillRect(x, y, cellSize, cellSize);
+                textColor = '#052e16';
+                isBold = true;
+              } else if (isRed) {
+                ctx.fillStyle = '#f87171';
+                ctx.fillRect(x, y, cellSize, cellSize);
+                textColor = '#450a0a';
+                isBold = true;
+              } else {
+                ctx.fillStyle = cell.ring % 2 === 0 ? '#f7f1c8' : '#e2e4e8';
+                ctx.fillRect(x, y, cellSize, cellSize);
               }
-              if (state.downTrendOriginIdx && downRange.has(cell.idx)) {
-                if (cell.idx === state.downTrendOriginIdx) hasRed = true;
-                else hasGreen = true;
-              }
 
-              if (state.paintedCells.has(cell.idx)) {
-                bg = state.paintedCells.get(cell.idx);
-                fg = getContrastTextColor(bg);
-                bold = true;
-              } else if (hasGreen && hasRed) {
-                bg = bothPattern;
-                fg = '#0f172a';
-                bold = true;
-              } else if (hasGreen) {
-                bg = '#22c55e';
-                fg = '#052e16';
-                bold = true;
-              } else if (hasRed) {
-                bg = '#f87171';
-                fg = '#450a0a';
-                bold = true;
-              }
-
-              ctx.fillStyle = bg;
-              ctx.fillRect(x, y, cellPx, cellPx);
-
+              // 格線
               ctx.strokeStyle = '#94a3b8';
               ctx.lineWidth = 1;
-              ctx.strokeRect(x + 0.5, y + 0.5, cellPx - 1, cellPx - 1);
+              ctx.strokeRect(x + 0.5, y + 0.5, cellSize, cellSize);
 
-              ctx.fillStyle = fg;
-              ctx.font = `${bold ? '700' : '500'} ${fontPx}px Inter, "Noto Sans TC", sans-serif`;
-              ctx.fillText(formatNum(cell.val), x + cellPx / 2, y + cellPx / 2 + 0.5);
+              // 數字
+              ctx.fillStyle = textColor;
+              ctx.font = `${isBold ? '700' : '500'} 13px Inter, "Noto Sans TC", sans-serif`;
+              ctx.fillText(formatNum(cell.val), x + cellSize / 2, y + cellSize / 2 + 0.5);
             }
           }
 
-          // 2) 繪製角度線
-          const centerCoord = gridData.center * cellPx + cellPx / 2;
+          // 外框
+          const gridW = size * cellSize;
+          const gridH = size * cellSize;
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(pad, pad, gridW, gridH);
+
+          // 角度線
+          const cx = pad + gridW / 2;
+          const cy = pad + gridH / 2;
           if (state.showCross) {
             ctx.save();
-            ctx.strokeStyle = '#16a34a';
+            ctx.strokeStyle = 'rgba(22, 163, 74, 0.88)';
             ctx.lineWidth = 1.4;
             ctx.beginPath();
-            ctx.moveTo(0, centerCoord);
-            ctx.lineTo(totalPx, centerCoord);
-            ctx.moveTo(centerCoord, 0);
-            ctx.lineTo(centerCoord, totalPx);
+            ctx.moveTo(pad, cy);
+            ctx.lineTo(pad + gridW, cy);
+            ctx.moveTo(cx, pad);
+            ctx.lineTo(cx, pad + gridH);
             ctx.stroke();
             ctx.restore();
           }
 
           if (state.showDiag) {
             ctx.save();
-            ctx.strokeStyle = '#dc2626';
-            ctx.lineWidth = 1.25;
-            ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = 'rgba(220, 38, 38, 0.85)';
+            ctx.lineWidth = 1.3;
+            ctx.setLineDash([5, 4]);
             ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.lineTo(totalPx, totalPx);
-            ctx.moveTo(totalPx, 0);
-            ctx.lineTo(0, totalPx);
+            ctx.moveTo(pad, pad);
+            ctx.lineTo(pad + gridW, pad + gridH);
+            ctx.moveTo(pad + gridW, pad);
+            ctx.lineTo(pad, pad + gridH);
             ctx.stroke();
             ctx.restore();
           }
 
-          // 3) 繪製選取藍框
-          if (state.selectedIdx && gridData.byIdx.has(state.selectedIdx)) {
-            const sel = gridData.byIdx.get(state.selectedIdx);
-            const sx = sel.col * cellPx;
-            const sy = sel.row * cellPx;
+          // 選取藍框
+          if (state.selectedIdx !== null && cellByIdx.has(state.selectedIdx)) {
+            const sel = cellByIdx.get(state.selectedIdx);
+            const sx = pad + sel.col * cellSize;
+            const sy = pad + sel.row * cellSize;
             ctx.strokeStyle = '#2563eb';
-            ctx.lineWidth = 2.5;
-            ctx.strokeRect(sx + 1.5, sy + 1.5, cellPx - 3, cellPx - 3);
+            ctx.lineWidth = 3;
+            ctx.strokeRect(sx + 1.5, sy + 1.5, cellSize - 3, cellSize - 3);
           }
 
-          // 4) 外框
-          ctx.strokeStyle = '#475569';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(1, 1, totalPx - 2, totalPx - 2);
+          // 釋放前一次 Blob URL
+          if (state.exportBlobUrl) {
+            URL.revokeObjectURL(state.exportBlobUrl);
+            state.exportBlobUrl = null;
+          }
 
-          // 轉成 Blob 並顯示預覽彈窗
+          const filename = `gann-square-${state.rings}rings.png`;
           canvas.toBlob((blob) => {
             if (!blob) {
-              showToast('產生圖檔失敗，請重試');
+              showToast('產生圖檔失敗，請稍後再試');
               return;
-            }
-            if (state.exportBlobUrl) {
-              URL.revokeObjectURL(state.exportBlobUrl);
             }
             state.exportBlob = blob;
             state.exportBlobUrl = URL.createObjectURL(blob);
-
-            const now = new Date();
-            const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
-            const fileName = `gann-square-${stamp}.png`;
-
             dom.exportPreviewImg.src = state.exportBlobUrl;
             dom.downloadExportLink.href = state.exportBlobUrl;
-            dom.downloadExportLink.download = fileName;
+            dom.downloadExportLink.setAttribute('download', filename);
             dom.exportModal.classList.remove('hidden');
           }, 'image/png');
         } catch (err) {
@@ -1139,181 +1146,169 @@
       }
 
       // ==========================================
+      // 8. 趨勢按鈕切換邏輯
+      // ==========================================
+      function handleTrendToggle(direction) {
+        // 若尚未點選格子，嘗試從尋找欄讀取
+        let originIdx = state.selectedIdx;
+        if (originIdx === null && dom.searchInput.value.trim() !== '') {
+          const parsed = Math.round(Number(dom.searchInput.value));
+          if (cellByIdx.has(parsed)) {
+            originIdx = parsed;
+            selectCell(originIdx);
+          }
+        }
+
+        if (originIdx === null) {
+          showToast('請先點選九方圖任一格作為起點');
+          return;
+        }
+        if (originIdx === 1) {
+          showToast('中心點 1 無法計算方位趨勢，請選擇其他數值');
+          return;
+        }
+
+        if (direction === 'up') {
+          if (state.upTrendOriginIdx === originIdx) {
+            state.upTrendOriginIdx = null;
+          } else {
+            state.upTrendOriginIdx = originIdx;
+          }
+        } else {
+          if (state.downTrendOriginIdx === originIdx) {
+            state.downTrendOriginIdx = null;
+          } else {
+            state.downTrendOriginIdx = originIdx;
+          }
+        }
+
+        syncToolbarButtons();
+        refreshCellStyles();
+      }
+
+      // ==========================================
       // 9. 事件監聽綁定
       // ==========================================
+      window.addEventListener('pointermove', (e) => {
+        if (state.touchStart && !state.touchStart.moved) {
+          const dist = Math.hypot(e.clientX - state.touchStart.x, e.clientY - state.touchStart.y);
+          if (dist > 10) {
+            state.touchStart.moved = true;
+          }
+        }
+      });
+
       window.addEventListener('pointerup', () => {
         state.isMouseDown = false;
+        state.touchStart = null;
       });
+
       window.addEventListener('pointercancel', () => {
         state.isMouseDown = false;
+        state.touchStart = null;
       });
+
       window.addEventListener('resize', () => {
         requestAnimationFrame(drawAngleLines);
       });
 
-      // 手機版工具列展開／收合
+      // 手機版工具列收合切換
       dom.toggleToolsBtn.addEventListener('click', () => {
         const isHidden = dom.collapsibleTools.classList.contains('hidden');
-        dom.collapsibleTools.classList.toggle('hidden', !isHidden);
-        dom.collapsibleTools.classList.toggle('flex', isHidden);
-        dom.toggleToolsBtn.setAttribute('aria-expanded', String(isHidden));
-        dom.toggleToolsLabel.textContent = isHidden ? '收合' : '工具';
+        if (isHidden) {
+          dom.collapsibleTools.classList.remove('hidden');
+          dom.collapsibleTools.classList.add('flex');
+          dom.toggleToolsBtn.setAttribute('aria-expanded', 'true');
+          dom.toggleToolsLabel.textContent = '收合';
+        } else {
+          dom.collapsibleTools.classList.add('hidden');
+          dom.collapsibleTools.classList.remove('flex');
+          dom.toggleToolsBtn.setAttribute('aria-expanded', 'false');
+          dom.toggleToolsLabel.textContent = '工具';
+        }
       });
 
-      // 行列 (圈數) 變更
-      const handleRingChange = () => {
-        const val = parseInt(dom.ringInput.value, 10);
-        if (Number.isNaN(val)) return;
-        const clamped = Math.max(2, Math.min(20, val));
-        dom.ringInput.value = clamped;
-        if (clamped !== state.rings) {
-          state.rings = clamped;
-          renderGrid();
-          if (window.innerWidth < 640) {
-            requestAnimationFrame(() => fitToScreen(true));
-          }
-        }
-      };
-      dom.ringInput.addEventListener('change', handleRingChange);
-      dom.ringInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') handleRingChange();
+      // 行列（圈數）變更
+      dom.ringInput.addEventListener('change', () => {
+        const val = Math.max(2, Math.min(20, Math.round(Number(dom.ringInput.value) || 8)));
+        dom.ringInput.value = val;
+        state.rings = val;
+        const maxIdx = (2 * val + 1) ** 2;
+        if (state.selectedIdx !== null && state.selectedIdx > maxIdx) state.selectedIdx = null;
+        if (state.upTrendOriginIdx !== null && state.upTrendOriginIdx > maxIdx) state.upTrendOriginIdx = null;
+        if (state.downTrendOriginIdx !== null && state.downTrendOriginIdx > maxIdx) state.downTrendOriginIdx = null;
+        buildSpiralMatrix(state.rings);
+        renderGrid();
+        syncToolbarButtons();
       });
 
       // 尋找定位
-      const handleSearch = () => {
-        const raw = parseFloat(dom.searchInput.value);
-        if (Number.isNaN(raw)) {
-          showToast('請輸入要尋找的數值');
-          return;
-        }
-        const targetIdx = Math.round(raw);
-        if (gridData.byIdx.has(targetIdx)) {
-          selectCell(targetIdx, true);
-        } else {
-          const maxVal = gridData.size * gridData.size;
-          showToast(`數值 ${targetIdx} 超出目前範圍（1～${maxVal}），請調大「行列」`);
-        }
-      };
-      dom.searchBtn.addEventListener('click', handleSearch);
+      dom.searchBtn.addEventListener('click', () => jumpToValue(dom.searchInput.value));
       dom.searchInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') handleSearch();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          jumpToValue(dom.searchInput.value);
+        }
       });
 
-      // 取得趨勢起點（優先使用目前選取格，其次嘗試解析尋找欄）
-      function resolveTrendOriginIdx() {
-        if (state.selectedIdx && gridData.byIdx.has(state.selectedIdx)) {
-          return state.selectedIdx;
-        }
-        const raw = parseFloat(dom.searchInput.value);
-        if (!Number.isNaN(raw)) {
-          const idx = Math.round(raw);
-          if (gridData.byIdx.has(idx)) {
-            selectCell(idx, false);
-            return idx;
-          }
-        }
-        return null;
-      }
+      // 縮放與適配
+      dom.zoomOutBtn.addEventListener('click', () => applyZoom(state.zoom - 15));
+      dom.zoomInBtn.addEventListener('click', () => applyZoom(state.zoom + 15));
+      dom.zoomResetBtn.addEventListener('click', () => applyZoom(100));
+      dom.fitZoomBtn.addEventListener('click', fitToScreen);
 
-      // 向上趨勢按鈕
-      dom.upTrendBtn.addEventListener('click', () => {
-        const originIdx = resolveTrendOriginIdx();
-        if (!originIdx) {
-          showToast('請先點選任一格或在「尋找」輸入起點數值');
-          return;
-        }
-        if (originIdx === 1) {
-          showToast('中心點 1 無法計算方向，請選擇其他格子');
-          return;
-        }
-        if (state.upTrendOriginIdx === originIdx) {
-          state.upTrendOriginIdx = null;
-        } else {
-          state.upTrendOriginIdx = originIdx;
-        }
-        refreshCellStyles();
-      });
-
-      // 向下趨勢按鈕
-      dom.downTrendBtn.addEventListener('click', () => {
-        const originIdx = resolveTrendOriginIdx();
-        if (!originIdx) {
-          showToast('請先點選任一格或在「尋找」輸入起點數值');
-          return;
-        }
-        if (originIdx === 1) {
-          showToast('中心點 1 無法計算方向，請選擇其他格子');
-          return;
-        }
-        if (state.downTrendOriginIdx === originIdx) {
-          state.downTrendOriginIdx = null;
-        } else {
-          state.downTrendOriginIdx = originIdx;
-        }
-        refreshCellStyles();
-      });
-
-      // 放大 / 縮小 / 重設 / 適配螢幕
-      dom.zoomOutBtn.addEventListener('click', () => {
-        state.zoom = Math.max(40, state.zoom - 10);
-        applyZoom();
-      });
-      dom.zoomInBtn.addEventListener('click', () => {
-        state.zoom = Math.min(160, state.zoom + 10);
-        applyZoom();
-      });
-      dom.zoomResetBtn.addEventListener('click', () => {
-        state.zoom = 100;
-        applyZoom();
-      });
-      dom.fitZoomBtn.addEventListener('click', () => {
-        fitToScreen(false);
-      });
-
-      // 十字線 / 對角線開關
+      // 十字線與對角線開關
       dom.toggleCrossBtn.addEventListener('click', () => {
         state.showCross = !state.showCross;
         drawAngleLines();
         syncToolbarButtons();
       });
+
       dom.toggleDiagBtn.addEventListener('click', () => {
         state.showDiag = !state.showDiag;
         drawAngleLines();
         syncToolbarButtons();
       });
 
-      // 選取模式 ↖
+      // 選取模式與自訂換色
       dom.selectModeBtn.addEventListener('click', () => {
         state.toolMode = 'select';
         syncPaletteActiveUI();
       });
 
-      // 自訂換色按鈕
       const activateCustomColor = () => {
         state.toolMode = 'paint';
-        state.isCustomColor = true;
         state.activeColor = dom.customColorInput.value;
+        state.isCustomColor = true;
         syncPaletteActiveUI();
       };
       dom.customColorInput.addEventListener('input', activateCustomColor);
       dom.customColorInput.addEventListener('change', activateCustomColor);
       dom.customColorLabel.addEventListener('click', activateCustomColor);
 
-      // 清除按鈕
+      // 向上／向下趨勢按鈕
+      dom.upTrendBtn.addEventListener('click', () => handleTrendToggle('up'));
+      dom.downTrendBtn.addEventListener('click', () => handleTrendToggle('down'));
+
+      // 清除所有上色與趨勢標示
       dom.clearAllBtn.addEventListener('click', () => {
         state.paintedCells.clear();
         state.upTrendOriginIdx = null;
         state.downTrendOriginIdx = null;
+        state.selectedIdx = null;
+        dom.searchInput.value = '';
+        syncToolbarButtons();
         refreshCellStyles();
         showToast('已清除所有上色與趨勢標示');
       });
 
-      // 匯出圖檔與彈窗控制
-      dom.exportImgBtn.addEventListener('click', exportGridImage);
+      // 匯出圖檔與預覽彈窗控制
+      dom.exportImgBtn.addEventListener('click', openExportModal);
       dom.closeExportModalBtn.addEventListener('click', closeExportModal);
       dom.exportModal.addEventListener('click', (e) => {
         if (e.target === dom.exportModal) closeExportModal();
       });
+
       dom.copyExportImgBtn.addEventListener('click', async () => {
         if (!state.exportBlob) return;
         try {
@@ -1321,25 +1316,26 @@
             await navigator.clipboard.write([
               new ClipboardItem({ 'image/png': state.exportBlob })
             ]);
-            showToast('已複製圖片至剪貼簿');
+            showToast('圖片已複製到剪貼簿');
           } else {
-            showToast('此瀏覽器不支援直接複製圖片，請使用下載或右鍵另存');
+            showToast('此瀏覽器不支援直接複製圖片，請使用下載或長按圖片儲存');
           }
         } catch (err) {
-          showToast('預覽環境限制剪貼簿存取，請點「下載 PNG」或長按圖片儲存');
+          showToast('無法複製圖片，請點擊「下載 PNG」或右鍵／長按另存');
         }
       });
 
       // ==========================================
-      // 10. 初始化啟動
+      // 10. 初始化應用程式
       // ==========================================
       renderPalette();
+      buildSpiralMatrix(state.rings);
       renderGrid();
-      dom.searchInput.value = '';
+      syncToolbarButtons();
 
-      // 手機窄螢幕載入時自動適配一次寬度，讓完整九方圖一眼可見
-      if (window.innerWidth < 640) {
-        requestAnimationFrame(() => fitToScreen(true));
+      // 手機窄螢幕首次載入自動適配寬度
+      if (window.innerWidth < 768) {
+        requestAnimationFrame(fitToScreen);
       }
     })();
   </script>
